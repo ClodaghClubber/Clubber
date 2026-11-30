@@ -1249,6 +1249,12 @@ const TIPPERARY_FIXTURES = [];
 // Kildare fixtures are fetched live from kildaregaa.ie via fetchKildare().
 const KILDARE_FIXTURES = [];
 
+// Carlow underage championship heading, any grade ("Stryve U21 C Football
+// Championship - Semi Final - 2026"); not shields, leagues, blitzes etc.
+function isCarlowUnderage(h) {
+  return !!underageAge(h) && !/shield|plate|bowl|blitz|tournament|7 a side|league|development|academy/i.test(h || '');
+}
+
 // ---- Carlow: live scraper ----
 // Scrapes carlowgaa.ie/fixtures/ for the 4 target competitions.
 // Falls back to empty array if the fetch fails.
@@ -1279,7 +1285,8 @@ async function fetchCarlowFixtures() {
     const fixtures = [];
     for (let i = 0; i < lines.length; i++) {
       const comp = TARGET_COMPS.find(c => c.pattern.test(lines[i]))
-        || (isTopUnderage(lines[i]) ? { name: underageCompAndRound(lines[i], /hurling/i.test(lines[i]) ? 'hurling' : 'football', true).competition } : null);
+        // Underage: every grade (A, B, C...) - Carlow's are all wanted
+        || (isCarlowUnderage(lines[i]) ? { name: underageCompAndRound(lines[i], /hurling/i.test(lines[i]) ? 'hurling' : 'football', true).competition } : null);
       if (!comp) continue;
       // Extract round from competition header "Sponsor Competition - Round - Year"
       const headerDash = lines[i].split(/\s*-\s*/);
@@ -1302,7 +1309,9 @@ async function fetchCarlowFixtures() {
       const date = `${parseInt(d,10)} ${MONTHS[parseInt(m,10)-1]} ${y}`;
       const timePart = parts[1]; // e.g. "7:00 pm"
       const venue = parts.slice(2).join('/').trim();
-      fixtures.push(mkStatic('Carlow', vsMatch[1].trim(), vsMatch[2].trim(), date, timePart, venue, comp.name, round));
+      // "Kildavin \ Clonegal" -> "Kildavin / Clonegal" (as mapped)
+      const team = t => t.trim().replace(/\s*\\\s*/g, ' / ');
+      fixtures.push(mkStatic('Carlow', team(vsMatch[1]), team(vsMatch[2]), date, timePart, venue, comp.name, round));
     }
     return fixtures;
   } catch (e) {
