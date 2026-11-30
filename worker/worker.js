@@ -2169,6 +2169,19 @@ async function scrapeGroupF(kv) {
 // on carlowgaa.ie, and for historical rounds already passed.
 const CARLOW_FIXTURES = [];
 
+// Carlow - Under 21 championships (source: carlowgaa.ie/fixtures/ 30 Nov 2026;
+// the site blocks the worker, so the live scraper gets nothing). Names as the
+// live scraper would give them, so the two dedup if it ever gets through.
+[
+ ['Grange','Asca','5 December 2026','18:00','Tinryland','U21 C Football Championship','Semi Final'],
+ ['Fighting Cocks C.L.G.',"St Patrick's",'5 December 2026','18:30','Pitch 2 Netwatch Centre of Excellence','Under 21 Football B Championship','Semi Final'],
+ ['Kildavin / Clonegal','Fenagh','5 December 2026','19:00','Pitch 3 Netwatch Centre of Excellence','Under 21 Football B Championship','Semi Final'],
+ ['Palatine','Eire Og Clg','6 December 2026','16:00','Pitch 1 Netwatch Centre of Excellence','Under 21 Football A Championship','Semi Final'],
+ ['Michael Davitts','Rathvilly/Rathbhile','6 December 2026','19:00','Pitch 1 Netwatch Centre of Excellence','Under 21 Football A Championship','Semi Final'],
+ ['Ballinkillen','Naomh Brid GAA','13 December 2026','12:30','Netwatch Cullen Park, Carlow','U 21 Hurling B Championship','Final'],
+ ['Mt Leinster Rangers','Carlow Town Hurling Club','13 December 2026','14:15','Netwatch Cullen Park, Carlow','Under 21 Hurling A Championship','Final'],
+].forEach(r=>CARLOW_FIXTURES.push(mkStatic('Carlow',r[0],r[1],r[2],r[3],r[4],r[5],r[6])));
+
 // Carlow - Senior Hurling Championship
 [
  ['Naomh Moling','Ballinkillen','26 June 2026','19:30','McGrath Park Bagenalstown','Round 1'],
