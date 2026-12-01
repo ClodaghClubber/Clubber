@@ -462,7 +462,8 @@ async function applyWrites(kv, deps, R, items, user) {
     }
     // --- Clubber / crew fields
     const extra = {};
-    for (const k of [...CLUBBER_FIELDS, ...CREW_FIELDS]) if (patch[k] !== undefined) extra[k] = patch[k] === null ? '' : patch[k];
+    // (clubberVenue: only set by POST /clubber/games - the venue Clubber has)
+    for (const k of [...CLUBBER_FIELDS, ...CREW_FIELDS, 'clubberVenue']) if (patch[k] !== undefined) extra[k] = patch[k] === null ? '' : patch[k];
     if (Object.keys(extra).length) {
       const prev = isManual ? mf : (overrides[f._origKey] || {});
       const statusKey = isManual ? R.keyOf(f) : f._origKey;
@@ -497,6 +498,148 @@ async function saveWrites(kv, deps, w) {
   if (w.changed.has('manual')) puts.push(kv.put(deps.MANUAL_KV_KEY, JSON.stringify(w.manual)));
   if (w.changed.has('edits')) puts.push(kv.put(deps.EDIT_HISTORY_KV_KEY, JSON.stringify(trim(w.editHist, deps.EDIT_HISTORY_MAX))));
   await Promise.all(puts);
+}
+
+// ------------------------------------------------ Clubber pushes its games
+// POST /clubber/games: Clubber sends games it has created or changed. Each
+// one is matched to a dashboard fixture (by its saved Game ID, else the way
+// the dashboard's Clubber check matches: Clubber club IDs, code and date),
+// marked In Clubber with that Game ID, and given Clubber's date / time /
+// venue / round / home side, so "Clubber differs" no longer shows for it.
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const MAX_SYNC_GAMES = 500;
+
+function validateClubberGame(g, i) {
+  const where = `games[${i}]`;
+  if (!g || typeof g !== 'object' || Array.isArray(g)) throw new ApiError(400, 'invalid_game', `${where} must be an object`);
+  const id = g.gameId || g.id;
+  if (typeof id !== 'string' || !UUID_RE.test(id)) throw new ApiError(400, 'invalid_game', `${where}.gameId must be a Clubber game ID (UUID)`);
+  if (!isIsoDate(g.date)) throw new ApiError(400, 'invalid_game', `${where}.date must be YYYY-MM-DD (UTC, as Clubber stores it)`);
+  if (g.time != null && g.time !== '' && !/^([01]\d|2[0-3]):[0-5]\d$/.test(g.time)) throw new ApiError(400, 'invalid_game', `${where}.time must be HH:MM (UTC; 00:01 = no time yet)`);
+  for (const k of ['clubId', 'competitorClubId']) {
+    if (g[k] != null && g[k] !== '' && (typeof g[k] !== 'string' || !UUID_RE.test(g[k]))) throw new ApiError(400, 'invalid_game', `${where}.${k} must be a Clubber club ID (UUID)`);
+  }
+  for (const k of ['venue', 'round', 'code', 'championsType', 'sportType', 'club', 'competitorClubName']) {
+    if (g[k] != null && typeof g[k] !== 'string') throw new ApiError(400, 'invalid_game', `${where}.${k} must be a string`);
+    if (typeof g[k] === 'string' && g[k].length > 300) throw new ApiError(400, 'invalid_game', `${where}.${k} is too long`);
+  }
+  if (!g.clubId && !g.competitorClubId) throw new ApiError(400, 'invalid_game', `${where} needs clubId and/or competitorClubId`);
+  return {
+    id, clubId: g.clubId || '', competitorClubId: g.competitorClubId || '', date: g.date,
+    time: g.time || '00:01', venue: (g.venue || '').trim(), round: (g.round || '').trim(), code: (g.code || '').trim(),
+    championsType: (g.championsType || '').trim(), sportType: (g.sportType || '').trim(),
+    club: g.club || '', competitorClubName: g.competitorClubName || '',
+  };
+}
+
+// Same matching as the dashboard's runClubberCheck (index.html)
+function matchClubberGame(g, rows, deps, taken) {
+  const pair = (a, b) => [a, b].sort().join('|');
+  const dayDiff = (a, b) => Math.round((Date.parse(a) - Date.parse(b)) / 864e5);
+  const free = r => !taken.has(r.f.id);
+  // 1. A fixture that already has this Game ID
+  const known = rows.filter(r => r.f.clubberGameId === g.id);
+  if (known.length) return { row: known[0], how: 'gameId' };
+  const sameComp = r => (r.p.sportType === 'Rugby' || /rugby/i.test(g.sportType))
+    ? (!g.championsType || !r.p.championsType || g.championsType === r.p.championsType)
+    : (!r.p.code || !g.code || r.p.code.toLowerCase() === g.code.toLowerCase());
+  // Fixtures already linked to another Clubber game aren't candidates
+  const open = r => free(r) && sameComp(r) && (!r.f.clubberGameId || r.f.clubberGameId === g.id);
+  // 2. Both clubs: same date (same home side first); else the only game
+  //    within 6 weeks with the same club at home (a moved fixture)
+  let cands = [];
+  if (g.clubId && g.competitorClubId) {
+    const k = pair(g.clubId, g.competitorClubId);
+    cands = rows.filter(r => open(r) && r.p.clubId && r.p.competitorClubId && pair(r.p.clubId, r.p.competitorClubId) === k);
+    const sameDay = cands.filter(r => r.p.date === g.date);
+    const home = sameDay.filter(r => r.p.clubId === g.clubId);
+    if (home.length === 1) return { row: home[0], how: 'clubs' };
+    if (sameDay.length === 1) return { row: sameDay[0], how: 'clubs' };
+    if (sameDay.length > 1) return { ambiguous: sameDay };
+    const moved = cands.filter(r => r.p.clubId === g.clubId && Math.abs(dayDiff(r.p.date, g.date)) <= 42);
+    if (moved.length === 1) return { row: moved[0], how: 'clubs-moved' };
+    if (moved.length > 1) return { ambiguous: moved };
+  }
+  // 3. One club matches: the only fixture that day for that club
+  const ids = [g.clubId, g.competitorClubId].filter(Boolean);
+  const day = rows.filter(r => open(r) && r.p.date === g.date &&
+    (ids.includes(r.p.clubId) || ids.includes(r.p.competitorClubId)));
+  if (day.length === 1) return { row: day[0], how: 'one-club' };
+  if (day.length > 1) return { ambiguous: day };
+  return null;
+}
+
+async function syncClubberGames(kv, deps, games, user, dryRun) {
+  const c = await buildContext(kv, deps, { withClubberFeed: false });
+  const R = c.R;
+  const today = dublinToday();
+  // Upcoming fixtures (and the last 2 weeks, for late uploads) with the
+  // Clubber details the dashboard's export would send
+  const rows = [];
+  for (const f of c.view) {
+    if (!isIsoDate(f.date) || f.date < addDays(today, -14)) continue;
+    let p = null;
+    try { p = R.buildGamePayload(f).payload; } catch { /* no Clubber details */ }
+    if (p || f.clubberGameId) rows.push({ f, p: p || {} });
+  }
+  const taken = new Set(), items = [], results = [];
+  for (const g of games) {
+    const m = matchClubberGame(g, rows, deps, taken);
+    if (!m) { results.push({ gameId: g.id, result: 'unmatched', message: 'No dashboard fixture matches these clubs, code and date' }); continue; }
+    if (m.ambiguous) {
+      results.push({ gameId: g.id, result: 'ambiguous', message: 'More than one dashboard fixture matches - link it with PATCH /fixtures/{id}',
+        candidates: m.ambiguous.map(r => ({ id: r.f.id, date: r.f.date, teamA: r.f.teamA, teamB: r.f.teamB, competition: r.f.competition })) });
+      continue;
+    }
+    const { f, p } = m.row;
+    taken.add(f.id);
+    const scenario = f.clubberCreated && f.clubberGameId === g.id ? 'updated' : 'created';
+    const patch = {};
+    if (!f.clubberCreated) patch.clubberCreated = true;
+    if (f.clubberGameId !== g.id) patch.clubberGameId = g.id;
+    // Clubber's date / time, in Irish time like the dashboard
+    const local = deps.clubberToDublin(g.date, g.time === '00:01' ? '' : g.time);
+    const skipped = [];
+    if (local.date && local.date !== f.date) patch.date = local.date;
+    const ourTime = R.from12h(f.time || '') || '';
+    if (local.time && local.time !== ourTime) patch.time = local.time;
+    else if (!local.time && ourTime) skipped.push('time (Clubber has no time yet; the dashboard keeps ' + ourTime + ')');
+    // Venue: only when Clubber's differs from the venue we'd send; recorded
+    // as the venue Clubber has, which clears the venue difference
+    if (g.venue && g.venue !== (p.venue || '')) { patch.venue = g.venue; }
+    if (g.venue && f.clubberVenue !== g.venue) patch.clubberVenue = g.venue;
+    if (g.round && g.round.toLowerCase() !== String(p.round || '').toLowerCase()) patch.round = g.round;
+    // Home and away the other way round in Clubber
+    if (g.clubId && g.competitorClubId && p.clubId === g.competitorClubId && p.competitorClubId === g.clubId) {
+      patch.teamA = f.teamB; patch.teamB = f.teamA;
+      if (f.teamACounty || f.teamBCounty) { patch.teamACounty = f.teamBCounty || ''; patch.teamBCounty = f.teamACounty || ''; }
+    }
+    items.push({ f, patch });
+    results.push({ gameId: g.id, id: f.id, result: scenario, matchedBy: m.how, ...(skipped.length ? { skipped } : {}) });
+  }
+  let changedById = new Map();
+  if (items.length && !dryRun) {
+    const w = await applyWrites(kv, deps, R, items.filter(i => Object.keys(i.patch).length), user);
+    await saveWrites(kv, deps, w);
+    changedById = new Map(w.results.map(r => [r.id, r.changed]));
+    // Fetch Clubber's games afresh next time, so the dashboard compares
+    // against the games as they are now (the feed is cached 15 minutes)
+    await kv.delete('clubberGames');
+  }
+  const c2 = items.length && !dryRun ? await buildContext(kv, deps, { withClubberFeed: false }) : c;
+  for (const r of results) {
+    if (!r.id) continue;
+    const item = items.find(i => i.f.id === r.id);
+    r.changed = dryRun ? Object.keys(item.patch) : (changedById.get(r.id) || []);
+    if (!r.changed.length) r.result = 'unchanged';
+    const f2 = findFixture(c2.view, r.id);
+    r.fixture = f2 ? toApiFixture(c2.R, f2, c2) : null;
+  }
+  const count = k => results.filter(r => r.result === k).length;
+  return { ok: true, dryRun: !!dryRun,
+    summary: { received: games.length, created: count('created'), updated: count('updated'), unchanged: count('unchanged'),
+      unmatched: count('unmatched'), ambiguous: count('ambiguous') },
+    results };
 }
 
 // --------------------------------------------------------------- AI import
@@ -719,6 +862,18 @@ export async function handleClubberApi(request, env, ctx, deps) {
       const { page, next, total } = paginate(entries, params);
       return json({ ok: true, from: range.from, to: range.to, total, nextCursor: next, history: page,
         note: 'Status history keeps the latest 500 changes; edit history the latest 2000.' });
+    }
+
+    // ---- POST /clubber/games  {games: [Clubber game...], user, dryRun}
+    if (path === '/clubber/games' && request.method === 'POST') {
+      const body = await readBody(request);
+      const list = Array.isArray(body.games) ? body.games : null;
+      if (!list || !list.length) throw new ApiError(400, 'invalid_body', '`games` must be a non-empty list');
+      if (list.length > MAX_SYNC_GAMES) throw new ApiError(400, 'too_many', `At most ${MAX_SYNC_GAMES} games per request`);
+      const games = list.map(validateClubberGame);
+      const dupId = games.find((g, i) => games.findIndex(x => x.id === g.id) !== i);
+      if (dupId) throw new ApiError(400, 'invalid_body', `Game ${dupId.id} is in the list twice`);
+      return json(await syncClubberGames(kv, deps, games, apiUserName(request, body), body.dryRun === true));
     }
 
     // ---- POST /import  (read fixtures from screenshots / PDFs / text with Claude)

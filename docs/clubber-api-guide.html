@@ -71,6 +71,7 @@ footer { margin-top: 64px; color: var(--muted); font-size: 13px }
   <a href="#add">Add a fixture</a>
   <a href="#remove">Remove</a>
   <a href="#clubber">Creating the game</a>
+  <a href="#push">Send your games</a>
   <a href="#changes">Keeping in sync</a>
   <a href="#webhook">Webhook</a>
   <a href="#history">History</a>
@@ -234,6 +235,24 @@ PATCH /fixtures/f_Q29ya3x…
   <li>When a fixture already in Clubber changes (see <a href="#changes">Keeping in sync</a>), compare <code>clubber.game</code> with your game and update it. <code>clubber.differences</code> flags date and time mismatches.</li>
 </ol>
 <div class="note warn"><p>Fixtures with errors (club not found, team not confirmed, no grade) need fixing first, usually by mapping the club on the dashboard. Show the errors to the person approving rather than creating a partial game.</p></div>
+
+<h2 id="push">Tell the dashboard about your games</h2>
+<div class="ep"><span class="m post">POST</span><code>/clubber/games</code></div>
+<p>Send the games you've created or changed in Clubber, up to 500 per request, in the GameDetails format (date and time in <b>UTC</b>, as Clubber stores them). Call it after an import, and whenever a game's date, time, venue, round or home side changes.</p>
+<ul>
+  <li><b>New games</b> (<code>result: "created"</code>): each game is matched to a dashboard fixture the same way the dashboard's Clubber check does it: same two Clubber club IDs, same code (championsType for rugby), same date. Failing that, it takes the only game within 6 weeks with the same home club, or, if only one club matches, that club's only game that day. The fixture is marked In Clubber with the Game ID, and gets Clubber's details.</li>
+  <li><b>Changed games</b> (<code>result: "updated"</code>): the fixture holding that Game ID gets Clubber's date, time, venue, round and home side, so it no longer shows <b>Clubber differs</b>.</li>
+</ul>
+<pre><code>POST /clubber/games
+{
+  "user": "Aoife",
+  "games": [
+    { "gameId": "…", "clubId": "…", "competitorClubId": "…", "date": "2026-12-06",
+      "time": "16:00", "code": "Football", "round": "semi-finals", "venue": "Netwatch Cullen Park" }
+  ]
+}</code></pre>
+<p>Each game needs <code>gameId</code>, <code>date</code> and at least one of <code>clubId</code> / <code>competitorClubId</code>. <code>time</code>, <code>code</code>, <code>championsType</code>, <code>venue</code> and <code>round</code> are optional, but help matching and get copied over. A game with no time (<code>00:01</code>) never removes a time the dashboard already has. Add <code>"dryRun": true</code> to see what would happen without saving anything.</p>
+<p>The response has a <code>summary</code> and one result per game, in order: <code>created</code>, <code>updated</code>, <code>unchanged</code>, <code>unmatched</code> (no fixture found; check the club mappings on the dashboard) or <code>ambiguous</code> (several fixtures fit; the <code>candidates</code> are listed, so link the right one with <code>PATCH /fixtures/{id}</code> and <code>clubberGameId</code>). Each result also has <code>changed</code> (the fields saved), <code>matchedBy</code> and the updated <code>fixture</code>. Every change shows in the dashboard's history under the user's name.</p>
 
 <h2 id="changes">Keeping in sync</h2>
 <div class="ep"><span class="m get">GET</span><code>/changes?since=…</code></div>

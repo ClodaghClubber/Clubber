@@ -22,6 +22,7 @@ security:
   - apiKeyHeader: []
 tags:
   - name: Fixtures
+  - name: Clubber
   - name: Changes
   - name: History
   - name: Import
@@ -238,6 +239,81 @@ paths:
                         fixture: { $ref: '#/components/schemas/Fixture' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '404': { $ref: '#/components/responses/NotFound' }
+  /clubber/games:
+    post:
+      tags: [Clubber]
+      summary: Clubber sends games it created or changed; the dashboard links and updates the matching fixtures
+      description: |
+        New games are matched to dashboard fixtures (Clubber club IDs, code / championsType, date - the
+        dashboard's Clubber check) and marked In Clubber with their Game ID. Games already linked (by Game ID)
+        update the fixture's date, time, venue, round and home side to Clubber's, clearing "Clubber differs".
+        A game with no time (00:01) never removes a time the dashboard has.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [games]
+              properties:
+                user: { type: string, description: Name of the person making the change }
+                dryRun: { type: boolean, description: Report what would happen without saving }
+                games:
+                  type: array
+                  maxItems: 500
+                  items:
+                    type: object
+                    required: [gameId, date]
+                    properties:
+                      gameId: { type: string, format: uuid }
+                      clubId: { type: string, format: uuid, description: Home club; clubId and/or competitorClubId is required }
+                      competitorClubId: { type: string, format: uuid }
+                      date: { type: string, description: 'YYYY-MM-DD UTC' }
+                      time: { type: string, description: 'HH:MM UTC; 00:01 = no time yet' }
+                      code: { type: string }
+                      championsType: { type: string }
+                      sportType: { type: string, description: Rugby only }
+                      venue: { type: string }
+                      round: { type: string }
+            example:
+              user: Aoife
+              games:
+                - { gameId: '0b6f…', clubId: '5406fefa-…', competitorClubId: '7ceb5336-…', date: '2026-12-06', time: '16:00', code: Football, round: semi-finals }
+      responses:
+        '200':
+          description: One result per game, in order
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean }
+                  dryRun: { type: boolean }
+                  summary:
+                    type: object
+                    properties:
+                      received: { type: integer }
+                      created: { type: integer }
+                      updated: { type: integer }
+                      unchanged: { type: integer }
+                      unmatched: { type: integer }
+                      ambiguous: { type: integer }
+                  results:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        gameId: { type: string }
+                        result: { type: string, enum: [created, updated, unchanged, unmatched, ambiguous] }
+                        id: { type: string, description: The dashboard fixture }
+                        matchedBy: { type: string, enum: [gameId, clubs, clubs-moved, one-club] }
+                        changed: { type: array, items: { type: string } }
+                        skipped: { type: array, items: { type: string } }
+                        message: { type: string }
+                        candidates: { type: array, items: { type: object }, description: For ambiguous - the fixtures that fit }
+                        fixture: { $ref: '#/components/schemas/Fixture' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+
   /fixtures/{id}/history:
     parameters:
       - { $ref: '#/components/parameters/id' }
