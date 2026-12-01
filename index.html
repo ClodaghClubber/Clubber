@@ -3080,8 +3080,12 @@ function toClubberUpdate(gameId, payload) {
 
 function buildClubberResults(selFixtures) {
   return selFixtures.map(f=>{
-    if(f.status!=='Approved') return{fixture:f,payload:null,errors:['Not Approved'],warnings:[],unmapped:[],ok:false,skipped:true};
+    // Proposed: mapped and shown like Approved (so clubs can be mapped ahead),
+    // but left out of the export until approved. Rejected: skipped.
+    const proposed=f.status==='Proposed'||!f.status;
+    if(f.status!=='Approved'&&!proposed) return{fixture:f,payload:null,errors:['Not Approved'],warnings:[],unmapped:[],ok:false,skipped:true};
     const{payload,errors,warnings,unmapped,venue}=buildGamePayload(f);
+    if(proposed&&f.status!=='Approved') return{fixture:f,payload,errors,warnings,unmapped,venue,gameId:'',ok:errors.length===0,skipped:true,proposed:true};
     // Already in Clubber: send its Game ID so the upload updates that game
     const chk=clubberCheck&&clubberCheck[f.id];
     const gameId=f.clubberGameId||(chk&&chk.game&&chk.game.id)||'';
@@ -3101,7 +3105,7 @@ function renderClubberConfirmRows() {
     const notes = confirmNotesHtml(r, i);
     const price = p ? p.price : '';
     return `<tr class="${rowCls}" data-idx="${i}">
-      <td style="text-align:center;"><input type="checkbox" class="confirm-include" data-idx="${i}" ${r.skipped ? '' : 'checked'} ${r.skipped ? 'disabled' : ''} title="${r.skipped ? 'Skipped — not approved' : 'Include in export'}"></td>
+      <td style="text-align:center;"><input type="checkbox" class="confirm-include" data-idx="${i}" ${r.skipped ? '' : 'checked'} ${r.skipped ? 'disabled' : ''} title="${r.proposed ? 'Proposed — approve it to export' : r.skipped ? 'Skipped — not approved' : 'Include in export'}"></td>
       <td><div class="team-names">${f.teamA} v ${f.teamB}</div><div class="sub-detail">${p ? p.club+' v '+p.competitorClubName : ''}</div></td>
       <td style="white-space:nowrap">${f.date}<div class="sub-detail">${f.time||''}</div></td>
       <td>${p ? (p.championsType || p.county) : f.county}</td>
@@ -3118,7 +3122,7 @@ function renderClubberConfirmRows() {
 
 // Review dialog row: error / warning colour
 function confirmRowCls(r) {
-  const hasError = !r.ok && !r.skipped;
+  const hasError = !r.ok && (!r.skipped || r.proposed);
   const hasWarn = r.ok && r.warnings && r.warnings.length > 0;
   return hasError ? 'has-error' : (hasWarn ? 'has-warn' : '');
 }
@@ -3133,7 +3137,8 @@ function confirmNotesHtml(r, i) {
         + '<input class="map-id" id="mapid_' + i + '_' + j + '" placeholder="Clubber club ID" spellcheck="false">'
         + '<button class="map-btn" data-idx="' + i + '" data-j="' + j + '">Map</button>'
         + '<div class="map-msg" id="mapmsg_' + i + '_' + j + '"></div></div>'),
-      r.skipped ? '<div class="err-badge">✗ Not Approved — skipped</div>' : '',
+      r.proposed ? '<div class="warn-badge">Proposed — mapping shown, not exported until approved</div>'
+        : r.skipped ? '<div class="err-badge">✗ Not Approved — skipped</div>' : '',
       r.gameId ? '<div class="clubber-upd">↻ Update of Clubber game ' + esc(r.gameId.slice(0,8)) + '…'
         + (r.clubberGame ? ' (' + esc(r.clubberGame.club.trim()) + ' v ' + esc(r.clubberGame.competitorClubName.trim()) + ', ' + esc(utcToDublinDate(r.clubberGame.date, r.clubberGame.time)) + ')' : '')
         + (r.clubberDiffs && r.clubberDiffs.length ? '<br>Changes: ' + r.clubberDiffs.map(esc).join('; ') : r.clubberGame ? '<br>No changes found' : '')
