@@ -1450,6 +1450,60 @@ async function fetchMunsterClubFixtures() {
   }
 }
 
+// ---- Munster: inter-county pre-season cups ----
+// munster.gaa.ie/fixtures/<cup>/ pages hold one table per season, newest
+// first. Rows are: round | home | score | away | score | D/M | "<venue> @ <time>"
+// | ref | report. Only the newest season's table is read; rows without both
+// teams (an undecided final) are skipped until Munster fills them in.
+const MUNSTER_CUP_PAGES = [
+  { url: 'https://munster.gaa.ie/fixtures/munster-senior-hurling-league/', competition: 'Munster Senior Hurling League', sport: 'Hurling' },
+  { url: 'https://munster.gaa.ie/fixtures/mcgrath-cup-football/', competition: 'McGrath Cup', sport: 'Football' },
+];
+async function fetchMunsterCupFixtures() {
+  const MONTHS = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+  const decode = s => decodeEntities((s || '').replace(/<[^>]+>/g, ' ')
+    .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(+n)).replace(/&nbsp;/g, ' '))
+    .replace(/[‘’]/g, "'").replace(/\s+/g, ' ').trim();
+  const out = [];
+  await Promise.all(MUNSTER_CUP_PAGES.map(async page => {
+    try {
+      const res = await fetch(page.url, { headers: { 'User-Agent': UA, 'Accept': 'text/html' } });
+      if (!res.ok) { console.error('fetchMunsterCupFixtures HTTP', res.status, page.url); return; }
+      const html = await res.text();
+      for (const table of html.match(/<table[\s\S]*?<\/table>/g) || []) {
+        const th = table.match(/<th[^>]*>([\s\S]*?)<\/th>/);
+        const title = th ? decode(th[1]) : '';
+        const year = (title.match(/^(20\d\d)\b/) || [])[1];
+        if (!year || /\btable\b/i.test(title)) continue;
+        for (const tr of table.match(/<tr[\s\S]*?<\/tr>/g) || []) {
+          const cells = (tr.match(/<td[^>]*>[\s\S]*?<\/td>/g) || []).map(decode);
+          if (cells.length < 7 || !cells[1] || !cells[3]) continue;
+          const dm = cells[5].match(/^(\d{1,2})\/(\d{1,2})$/);
+          if (!dm) continue;
+          const [venuePart, timePart = ''] = cells[6].split('@').map(s => s.trim());
+          const tm = timePart.match(/^(\d{1,2})(?:[:.](\d{2}))?\s*(am|pm)$/i);
+          let time = '';
+          if (tm) {
+            let h = parseInt(tm[1], 10) % 12;
+            if (tm[3].toLowerCase() === 'pm') h += 12;
+            time = `${String(h).padStart(2, '0')}:${tm[2] || '00'}`;
+          }
+          const round = /^final$/i.test(cells[0]) ? 'Final' : /^semi/i.test(cells[0]) ? 'Semi Final' : cells[0];
+          const f = mkStatic('Munster', cells[1], cells[3], `${parseInt(dm[1], 10)} ${MONTHS[parseInt(dm[2], 10) - 1]} ${year}`,
+            time, venuePart, page.competition, round);
+          f.sport = page.sport;
+          f.sourceUrl = page.url;
+          out.push(f);
+        }
+        break;                                           // newest season only
+      }
+    } catch (e) {
+      console.error('fetchMunsterCupFixtures failed:', page.url, e);
+    }
+  }));
+  return out;
+}
+
 // ---- Club registry: which county a club's GAA ID belongs to ----
 // leinstergaa.ie and leinstercamogie.ie give each team's GAA organisation ID
 // (it is in the crest URL). Same-named clubs ("Castletown") exist in several
@@ -1857,7 +1911,7 @@ async function fetchMunsterMatchCentre() {
       const kind = text((card.match(/text-uppercase py-1">([\s\S]*?)<\/div>/) || [])[1]);
       if (!/^fixture$/i.test(kind)) continue;                          // skip results
       const comp = text((card.match(/line-clamp-1">([\s\S]*?)<\/p>/) || [])[1]);
-      if (!comp || /munster\s+club/i.test(comp)) continue;
+      if (!comp || /munster\s+club|hurling league|mcgrath cup/i.test(comp)) continue;   // own scrapers
       const county = MUNSTER_COUNTIES.find(c => comp.startsWith(c + ' '));
       if (county && MUNSTER_MC_SKIP_COUNTIES.includes(county)) continue;
       const dm = text((card.match(/<h4[^>]*>([\s\S]*?)<\/h4>/) || [])[1]).match(/(\d{1,2})(?:st|nd|rd|th)?\s+([A-Za-z]{3})\w*\s+(\d{4})/);
@@ -3816,11 +3870,12 @@ async function scrapeGroupE(kv) {
   const cacDebug = [];
   await refreshClubRegistry(kv).catch(e => console.error('refreshClubRegistry failed:', e));
   const clubReg = await loadClubRegistry(kv).catch(() => null);
-  const [tipperaryCamogieResults, kilkennyCamogieResults, londonResults, munsterResults, leinsterResults, leinsterCamogieResults, ppsResults, munsterMcResults, munsterCamogieResults, heResults, leinsterSchoolsResults] = await Promise.all([
+  const [tipperaryCamogieResults, kilkennyCamogieResults, londonResults, munsterResults, munsterCupResults, leinsterResults, leinsterCamogieResults, ppsResults, munsterMcResults, munsterCamogieResults, heResults, leinsterSchoolsResults] = await Promise.all([
     fetchTipperaryCamogieFixtures().catch(() => []),
     fetchKilkennyAmogieCompetitions().then(dc => Promise.all(dc.map(c => fetchCacDirectCompetition('Kilkenny', 'kilkennycamogie.ie', c, cacDebug)))).catch(() => []),
     fetchLondonFixtures().catch(() => []),
     fetchMunsterClubFixtures().catch(() => []),
+    fetchMunsterCupFixtures().catch(() => []),
     fetchLeinsterClubFixtures(clubReg).catch(() => []),
     fetchLeinsterCamogieFixtures(clubReg).catch(() => []),
     fetchPpsCompetitions(cacDebug).catch(() => []),
@@ -3834,6 +3889,7 @@ async function scrapeGroupE(kv) {
     ...kilkennyCamogieResults.flat().map(f => ({ ...fixNames(f), sport: 'Camogie' })),
     ...londonResults,
     ...munsterResults,
+    ...munsterCupResults,
     ...leinsterResults,
     ...leinsterCamogieResults,
     ...ppsResults,
