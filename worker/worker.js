@@ -1645,10 +1645,13 @@ function applyCrestCounty(f, side, orgId, reg) {
 
 // ---- Leinster: club championships ----
 // leinstergaa.ie is a JS app backed by a public JSON API (Foireann data).
-// All upcoming non-school fixtures are AIB Leinster Club championships.
+// Reads the AIB Leinster Club championships and the January inter-county cups.
 // Undecided teams appear as a county name ("Carlow") or are missing (-> TBC);
 // fixtures with no start date yet are skipped. A 00:00Z start means time TBC.
 const LEINSTER_FIXTURES_API = 'https://api.leinstergaa.ie/gaa-api/fixtures';
+// Pre-season inter-county cups on the same feed (January).
+const LEINSTER_CUPS = /o.byrne (cup|shield)|walsh (cup|shield)|kehoe (cup|shield)/i;
+const LEINSTER_CUP_ROUNDS = { 'q-final': 'Quarter Final', 's-final': 'Semi Final', 'final': 'Final' };
 async function fetchLeinsterClubFixtures(reg) {
   const MONTHS = ['January','February','March','April','May','June','July','August','September','October','November','December'];
   const dublinParts = iso => {
@@ -1671,17 +1674,27 @@ async function fetchLeinsterClubFixtures(reg) {
     const out = [];
     for (const r of records) {
       const compName = (r.competition && r.competition.name) || '';
-      if (!/leinster club/i.test(compName) || !r.startDate) continue;
+      const isClub = /leinster club/i.test(compName);
+      const isCup = LEINSTER_CUPS.test(compName);
+      if ((!isClub && !isCup) || !r.startDate) continue;
+      // Inter-county cups list every later round up front with no teams;
+      // those are skipped until Leinster fills both teams in.
+      if (isCup && !(r.homeTeam && r.homeTeam.name && r.awayTeam && r.awayTeam.name)) continue;
       const p = dublinParts(r.startDate);
       const tbcTime = /T00:00(:00(\.0+)?)?Z$/.test(r.startDate);
-      const competition = compName.replace(/^AIB\s+/i, '').replace(/\s+20\d\d\s*$/, '').trim();
+      const competition = isCup
+        ? compName.replace(/^Dioralyte\s+/i, '').replace(/\s+S[FH]\s*$/i, '').trim()   // "Dioralyte O'Byrne Cup SF" -> "O'Byrne Cup"
+        : compName.replace(/^AIB\s+/i, '').replace(/\s+20\d\d\s*$/, '').trim();
+      const rawRound = (r.round || '').trim();
+      const round = isCup ? (LEINSTER_CUP_ROUNDS[rawRound.toLowerCase()] || rawRound) : rawRound;
+      const venue = ((r.place && r.place.name) || '').trim();
       const f = mkStatic('Leinster',
         (r.homeTeam && r.homeTeam.name || 'TBC').trim(),
         (r.awayTeam && r.awayTeam.name || 'TBC').trim(),
         `${parseInt(p.day, 10)} ${MONTHS[parseInt(p.month, 10) - 1]} ${p.year}`,
         tbcTime ? '' : `${p.hour}:${p.minute}`,
-        ((r.place && r.place.name) || '').trim(),
-        competition, (r.round || '').trim());
+        /^venue tbc$/i.test(venue) ? 'TBC' : venue,
+        competition, round);
       f.sport = r.competition.activity === 'hurling' ? 'Hurling' : 'Football';
       f.sourceUrl = 'https://leinstergaa.ie/fixtures';
       applyCrestCounty(f, 'A', r.homeTeam && r.homeTeam.id, reg);
