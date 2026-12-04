@@ -254,6 +254,13 @@ PATCH /fixtures/f_Q29ya3x…
 <p>Each game needs <code>gameId</code>, <code>date</code> and at least one of <code>clubId</code> / <code>competitorClubId</code>. <code>time</code>, <code>code</code>, <code>championsType</code>, <code>venue</code> and <code>round</code> are optional, but help matching and get copied over. A game with no time (<code>00:01</code>) never removes a time the dashboard already has. Add <code>"dryRun": true</code> to see what would happen without saving anything.</p>
 <p>The response has a <code>summary</code> and one result per game, in order: <code>created</code>, <code>updated</code>, <code>unchanged</code>, <code>unmatched</code> (no fixture found; check the club mappings on the dashboard) or <code>ambiguous</code> (several fixtures fit; the <code>candidates</code> are listed, so link the right one with <code>PATCH /fixtures/{id}</code> and <code>clubberGameId</code>). Each result also has <code>changed</code> (the fields saved), <code>matchedBy</code> and the updated <code>fixture</code>. Every change shows in the dashboard's history under the user's name.</p>
 
+<h3 id="unlink">Deleted games</h3>
+<div class="ep"><span class="m post">POST</span><code>/clubber/games/unlink</code></div>
+<p>When you delete a game in Clubber, send its Game ID. The fixture holding it goes back to not <b>In Clubber</b>, and its Game ID is cleared. The fixture itself stays on the dashboard, and the unlink shows in its history under the user's name.</p>
+<pre><code>POST /clubber/games/unlink
+{ "user": "Aoife", "gameIds": ["…", "…"] }</code></pre>
+<p>Or add it to a <code>POST /clubber/games</code> request as <code>{ "gameId": "…", "unlink": true }</code>. Each result is <code>unlinked</code> (with the updated <code>fixture</code>) or <code>not_found</code> (no fixture has that Game ID). <code>"dryRun": true</code> works here too. Setting <code>clubberCreated: false</code> with <code>PATCH /fixtures/{id}</code> clears the Game ID the same way.</p>
+
 <h2 id="changes">Keeping in sync</h2>
 <div class="ep"><span class="m get">GET</span><code>/changes?since=…</code></div>
 <p>Every fixture whose content changed after <code>since</code>, oldest first. Anything counts: a source website changing the date, time or venue; a status change or edit made on the dashboard or through the API; a Clubber or crew change; a new fixture; or one that's gone. Add <code>from</code> / <code>to</code> to limit it to fixtures dated in a range.</p>

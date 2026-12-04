@@ -464,6 +464,11 @@ async function applyWrites(kv, deps, R, items, user) {
     const extra = {};
     // (clubberVenue: only set by POST /clubber/games - the venue Clubber has)
     for (const k of [...CLUBBER_FIELDS, ...CREW_FIELDS, 'clubberVenue']) if (patch[k] !== undefined) extra[k] = patch[k] === null ? '' : patch[k];
+    // Not in Clubber any more = no Clubber game (as unticking on the dashboard)
+    if (extra.clubberCreated === false) {
+      if (patch.clubberGameId === undefined) extra.clubberGameId = '';
+      extra.clubberVenue = '';
+    }
     if (Object.keys(extra).length) {
       const prev = isManual ? mf : (overrides[f._origKey] || {});
       const statusKey = isManual ? R.keyOf(f) : f._origKey;
@@ -640,6 +645,73 @@ async function syncClubberGames(kv, deps, games, user, dryRun) {
     summary: { received: games.length, created: count('created'), updated: count('updated'), unchanged: count('unchanged'),
       unmatched: count('unmatched'), ambiguous: count('ambiguous') },
     results };
+}
+
+// ------------------------------------- Clubber deleted games: unlink them
+// POST /clubber/games/unlink {gameIds: [...]} (or "unlink": true per game in
+// POST /clubber/games): the fixture holding each Game ID goes back to not In
+// Clubber, its Game ID (and the venue Clubber had) is cleared, and the
+// unlink is recorded in its history. The fixture itself stays as it is.
+async function unlinkClubberGames(kv, deps, gameIds, user, dryRun) {
+  const c = await buildContext(kv, deps, { withClubberFeed: false });
+  const byGame = new Map();
+  for (const f of c.view) if (f.clubberGameId) {
+    const k = String(f.clubberGameId).toLowerCase();
+    if (!byGame.has(k)) byGame.set(k, []);
+    byGame.get(k).push(f);
+  }
+  const targets = [], results = [];
+  for (const id of gameIds) {
+    const list = byGame.get(id) || [];
+    if (!list.length) { results.push({ gameId: id, result: 'not_found', message: 'No dashboard fixture has this Game ID' }); continue; }
+    for (const f of list) { targets.push({ f, gameId: id }); results.push({ gameId: id, id: f.id, result: 'unlinked' }); }
+  }
+  if (targets.length && !dryRun) {
+    const now = new Date().toISOString();
+    const [overrides, manual, editHist] = await Promise.all([
+      deps.getOverridesMap(kv), deps.getManualFixtures(kv), readJsonKV(kv, deps.EDIT_HISTORY_KV_KEY, []),
+    ]);
+    const manualById = new Map(manual.map(m => [String(m.id), m]));
+    const clear = { clubberCreated: false, clubberGameId: '', clubberVenue: '' };
+    let manualChanged = false;
+    for (const { f, gameId } of targets) {
+      if (f._kind === 'manual') {
+        const mf = manualById.get(f._manualId);
+        if (!mf) throw new ApiError(409, 'conflict', `Fixture ${f.id} changed while saving - try again`);
+        Object.assign(mf, clear); manualChanged = true;
+      } else {
+        overrides[f._origKey] = Object.assign(overrides[f._origKey] || {}, clear);
+      }
+      editHist.push({ sk: c.R.stableKeyOf(f), timestamp: now, user, device: API_DEVICE,
+        diffs: [{ field: 'In Clubber', from: 'Yes', to: 'No' }],
+        note: `Unlinked from Clubber game ${gameId} (deleted in Clubber)` });
+    }
+    const trim = (arr, max) => { if (arr.length > max) arr.splice(0, arr.length - max); return arr; };
+    await Promise.all([
+      targets.some(t => t.f._kind !== 'manual') ? kv.put(deps.OVERRIDES_KV_KEY, JSON.stringify(overrides)) : null,
+      manualChanged ? kv.put(deps.MANUAL_KV_KEY, JSON.stringify([...manualById.values()])) : null,
+      kv.put(deps.EDIT_HISTORY_KV_KEY, JSON.stringify(trim(editHist, deps.EDIT_HISTORY_MAX))),
+      // Fresh Clubber feed next time, so a stale copy can't link it again
+      kv.delete('clubberGames'),
+    ]);
+  }
+  const c2 = targets.length && !dryRun ? await buildContext(kv, deps, { withClubberFeed: false }) : null;
+  for (const r of results) {
+    if (!r.id) continue;
+    if (dryRun) { r.fixture = toApiFixture(c.R, findFixture(c.view, r.id), c); continue; }
+    const f2 = findFixture(c2.view, r.id);
+    r.fixture = f2 ? toApiFixture(c2.R, f2, c2) : null;
+  }
+  return { ok: true, dryRun: !!dryRun,
+    summary: { received: gameIds.length, unlinked: results.filter(r => r.result === 'unlinked').length,
+      notFound: results.filter(r => r.result === 'not_found').length },
+    results };
+}
+function validateGameIds(list) {
+  if (!Array.isArray(list) || !list.length) throw new ApiError(400, 'invalid_body', '`gameIds` must be a non-empty list');
+  if (list.length > MAX_SYNC_GAMES) throw new ApiError(400, 'too_many', `At most ${MAX_SYNC_GAMES} games per request`);
+  list.forEach((id, i) => { if (typeof id !== 'string' || !UUID_RE.test(id)) throw new ApiError(400, 'invalid_game', `gameIds[${i}] must be a Clubber game ID (UUID)`); });
+  return [...new Set(list.map(s => s.toLowerCase()))];
 }
 
 // --------------------------------------------------------------- AI import
@@ -870,10 +942,29 @@ export async function handleClubberApi(request, env, ctx, deps) {
       const list = Array.isArray(body.games) ? body.games : null;
       if (!list || !list.length) throw new ApiError(400, 'invalid_body', '`games` must be a non-empty list');
       if (list.length > MAX_SYNC_GAMES) throw new ApiError(400, 'too_many', `At most ${MAX_SYNC_GAMES} games per request`);
-      const games = list.map(validateClubberGame);
-      const dupId = games.find((g, i) => games.findIndex(x => x.id === g.id) !== i);
-      if (dupId) throw new ApiError(400, 'invalid_body', `Game ${dupId.id} is in the list twice`);
-      return json(await syncClubberGames(kv, deps, games, apiUserName(request, body), body.dryRun === true));
+      // {"gameId": ..., "unlink": true} = the game was deleted in Clubber
+      const isUnlink = g => g && typeof g === 'object' && g.unlink === true;
+      const unlinkIds = list.filter(isUnlink).map(g => g.gameId || g.id);
+      const games = list.map((g, i) => isUnlink(g) ? null : validateClubberGame(g, i)).filter(Boolean);
+      const allIds = [...games.map(g => g.id.toLowerCase()), ...unlinkIds.map(id => String(id).toLowerCase())];
+      const dupId = allIds.find((id, i) => allIds.indexOf(id) !== i);
+      if (dupId) throw new ApiError(400, 'invalid_body', `Game ${dupId} is in the list twice`);
+      const user = apiUserName(request, body), dryRun = body.dryRun === true;
+      const unlinked = unlinkIds.length ? await unlinkClubberGames(kv, deps, validateGameIds(unlinkIds), user, dryRun) : null;
+      if (!games.length) return json(unlinked);
+      const out = await syncClubberGames(kv, deps, games, user, dryRun);
+      if (unlinked) {
+        out.summary.received += unlinked.summary.received;
+        Object.assign(out.summary, { unlinked: unlinked.summary.unlinked, notFound: unlinked.summary.notFound });
+        out.results.push(...unlinked.results);
+      }
+      return json(out);
+    }
+
+    // ---- POST /clubber/games/unlink  {gameIds: [...], user, dryRun}
+    if (path === '/clubber/games/unlink' && request.method === 'POST') {
+      const body = await readBody(request);
+      return json(await unlinkClubberGames(kv, deps, validateGameIds(body.gameIds), apiUserName(request, body), body.dryRun === true));
     }
 
     // ---- POST /import  (read fixtures from screenshots / PDFs / text with Claude)

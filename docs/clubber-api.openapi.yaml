@@ -263,9 +263,11 @@ paths:
                   maxItems: 500
                   items:
                     type: object
-                    required: [gameId, date]
+                    required: [gameId]
+                    description: 'A game Clubber created or changed (needs date and a club), or {gameId, unlink: true} for a deleted game'
                     properties:
                       gameId: { type: string, format: uuid }
+                      unlink: { type: boolean, description: 'true = deleted in Clubber; see /clubber/games/unlink' }
                       clubId: { type: string, format: uuid, description: Home club; clubId and/or competitorClubId is required }
                       competitorClubId: { type: string, format: uuid }
                       date: { type: string, description: 'YYYY-MM-DD UTC' }
@@ -304,13 +306,61 @@ paths:
                       type: object
                       properties:
                         gameId: { type: string }
-                        result: { type: string, enum: [created, updated, unchanged, unmatched, ambiguous] }
+                        result: { type: string, enum: [created, updated, unchanged, unmatched, ambiguous, unlinked, not_found] }
                         id: { type: string, description: The dashboard fixture }
                         matchedBy: { type: string, enum: [gameId, clubs, clubs-moved, one-club] }
                         changed: { type: array, items: { type: string } }
                         skipped: { type: array, items: { type: string } }
                         message: { type: string }
                         candidates: { type: array, items: { type: object }, description: For ambiguous - the fixtures that fit }
+                        fixture: { $ref: '#/components/schemas/Fixture' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+
+  /clubber/games/unlink:
+    post:
+      tags: [Clubber]
+      summary: Games deleted in Clubber; their fixtures go back to not In Clubber
+      description: |
+        The fixture holding each Game ID gets clubberCreated false and its Game ID cleared. It stays on the
+        dashboard, and the unlink is recorded in its history. Also available as {"gameId": ..., "unlink": true}
+        in POST /clubber/games.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [gameIds]
+              properties:
+                user: { type: string, description: Name of the person making the change }
+                dryRun: { type: boolean, description: Report what would happen without saving }
+                gameIds: { type: array, maxItems: 500, items: { type: string, format: uuid } }
+            example: { user: Aoife, gameIds: ['0b6f…'] }
+      responses:
+        '200':
+          description: One result per fixture unlinked, or per Game ID not found
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean }
+                  dryRun: { type: boolean }
+                  summary:
+                    type: object
+                    properties:
+                      received: { type: integer }
+                      unlinked: { type: integer }
+                      notFound: { type: integer }
+                  results:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        gameId: { type: string }
+                        result: { type: string, enum: [unlinked, not_found] }
+                        id: { type: string, description: The dashboard fixture }
+                        message: { type: string }
                         fixture: { $ref: '#/components/schemas/Fixture' }
         '400': { $ref: '#/components/responses/BadRequest' }
 

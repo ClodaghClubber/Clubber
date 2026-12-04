@@ -3957,13 +3957,17 @@ document.getElementById('tbody').addEventListener('click',e=>{
     const id=unmarkBadge.dataset.unmarkClubber;
     const f=fixtures.find(fx=>fx.id==id);
     if(f){
-      f.clubberCreated=false;
+      // Not in Clubber = no Clubber game: clear its Game ID too
+      const oldGameId=f.clubberGameId||'';
+      const clear={clubberCreated:false,clubberGameId:'',clubberVenue:''};
+      Object.assign(f,clear);
       const fk=f._origKey||keyOf(f);
-      const ov=fixtureOverrides[fk]||{};
-      ov.clubberCreated=false; fixtureOverrides[fk]=ov;
+      fixtureOverrides[fk]=Object.assign(fixtureOverrides[fk]||{},clear);
       saveOverrides();
-      if(!f.manual) syncOverrides([{key:fk,fields:{clubberCreated:false}}]);
-      if(f.manual){const mf=manualFixtures.find(m=>m.id==id);if(mf)mf.clubberCreated=false;saveManualFixtures();}
+      if(!f.manual) syncOverrides([{key:fk,fields:clear}]);
+      if(f.manual){const mf=manualFixtures.find(m=>m.id==id);if(mf)Object.assign(mf,clear);saveManualFixtures();}
+      if(clubberCheck&&clubberCheck[f.id]) delete clubberCheck[f.id];
+      shareEdit(stableKeyOf(f),[{field:'In Clubber',from:'Yes',to:'No'}],oldGameId?'Unlinked from Clubber game '+oldGameId:'');
       saveCache(); render();
     }
     return;
