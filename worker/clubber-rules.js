@@ -263,6 +263,29 @@ export function createClubberRules(data = {}) {
     if (exact.length === 1) {
       return { county, clubId: exact[0].id, matchedName: exact[0].name, autoMatched: true, exact: true };
     }
+    // A "/" name is either two clubs playing as one team ("Duffry Rovers/
+    // Kilanerin") or one club with its Irish name ("Tinryland/Tigh Raoireann").
+    // Each part that is a club name in Clubber (in any county) counts as a
+    // club; a part that isn't a club anywhere is taken as another name. Two or
+    // more different clubs: never pick one - it must be mapped in the dialog.
+    const parts = teamName.split('/').map(normClubName).filter(p => p.length >= 3);
+    if (parts.length >= 2) {
+      const like = (c, p) => c.normName === p || (p.length >= 5 && (c.normName.includes(p) || p.includes(c.normName)));
+      const allClubs = Object.values(sportsCountiesIndex).flat();
+      const found = parts.map(p => {
+        const here = clubs.filter(c => like(c, p));
+        if (here.length === 1) return here[0].id;
+        if (here.length > 1 || allClubs.some(c => like(c, p))) return 'club:' + p;   // a club, but not one we can pin down
+        return null;                                                               // not a club name: another name for the team
+      }).filter(Boolean);
+      const distinct = new Set(found);
+      if (distinct.size >= 2) return { combined: true, county };
+      if (distinct.size === 1 && !found[0].startsWith('club:')) {
+        const club = clubs.find(c => c.id === found[0]);
+        return { county, clubId: club.id, matchedName: club.name, autoMatched: true };
+      }
+      return null;
+    }
     // Partial: norm is contained in club name or vice versa (minimum 5 chars)
     if (norm.length >= 5) {
       const partial = clubs.filter(c => c.normName.includes(norm) || norm.includes(c.normName));
@@ -549,6 +572,11 @@ export function createClubberRules(data = {}) {
       if (r && r.crossCounty) {
         unmapped.push({ name: norm, county });
         errors.push(`"${norm}" isn't listed under ${county} in Clubber — only found in ${r.county} ("${r.matchedName}"). Map it below if that's the right club`);
+        return null;
+      }
+      if (r && r.combined) {
+        unmapped.push({ name: norm, county });
+        errors.push(`"${norm}" is two clubs playing together — never matched to just one of them. Map it below to the combined team if Clubber has it, otherwise it needs adding to Clubber first`);
         return null;
       }
       if (r && r.ambiguous) {
