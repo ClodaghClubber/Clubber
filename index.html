@@ -5113,6 +5113,9 @@ function buildGamePayload(f) {
 
   const county = isRugby ? 'UK'
     : (isProvincial || isPPS || isHE) ? (teamAResult?.county || countyA)
+    // Team A from another county (a manual fixture filed under Wexford with a
+    // Kildare home club): county goes with clubId, so it's the club's county
+    : f.teamACounty ? String(teamAResult?.county || f.teamACounty).replace(/ LGFA$/i, '')
     : (f.county || '').replace(/ LGFA$/i, '');
 
   const rawTime = f.time ? from12h(f.time) : '';
