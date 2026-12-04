@@ -1970,6 +1970,23 @@ const PPS_COMPETITIONS = [
     domains: ['offaly.gaa.ie', 'kildaregaa.ie', 'laoisgaa.ie', 'meath.gaa.ie', 'wexford.clubandcounty.com', 'kilkennygaa.ie'], sport: 'football', grade: 'juvenile',
     slug: 'leinster-pps-2026-27-leinster-senior-football-a-br-bosco-cup', uuid: 'f6269ea0-dd99-4c39-9833-bfd0d3d14625' },
 ];
+// Cork post-primary schools (gaacork.ie/corkpps): SportLoMo leagues on
+// gaacork.ie, same markup as the Cork club competitions. Only Senior A is
+// read. Filed under Munster PPS so the schools rules (Munster counties for
+// club lookup) apply.
+const CORK_PPS_COMPETITIONS = [
+  { id: 217319, name: 'Cork Schools Senior A Football', sport: 'Football' },
+  { id: 217843, name: 'Cork Schools Senior A Hurling', sport: 'Hurling' },
+];
+async function fetchCorkPpsFixtures() {
+  const clean = s => (s || '').replace(/[\u0000-\u001f\u007f-\u009f]/g, '').replace(/\s+/g, ' ').trim();
+  const lists = await Promise.all(CORK_PPS_COMPETITIONS.map(c => fetchCorkCompetition(c)
+    .then(rows => rows.map(f => ({ ...f, county: 'Munster PPS', teamA: clean(f.teamA), teamB: clean(f.teamB),
+      venue: clean(f.venue), sport: c.sport, sourceUrl: `https://gaacork.ie/corkpps/corkpps-league/${c.id}/` })))
+    .catch(e => { console.error('fetchCorkPpsFixtures failed:', c.id, e); return []; })));
+  return lists.flat();
+}
+
 async function fetchPpsCompetitions(debug) {
   const jobs = PPS_COMPETITIONS.flatMap(c => c.domains.map(domain => ({ c, domain })));
   const results = await Promise.all(jobs.map(async ({ c, domain }) => {
@@ -3883,7 +3900,7 @@ async function scrapeGroupE(kv) {
   const cacDebug = [];
   await refreshClubRegistry(kv).catch(e => console.error('refreshClubRegistry failed:', e));
   const clubReg = await loadClubRegistry(kv).catch(() => null);
-  const [tipperaryCamogieResults, kilkennyCamogieResults, londonResults, munsterResults, munsterCupResults, leinsterResults, leinsterCamogieResults, ppsResults, munsterMcResults, munsterCamogieResults, heResults, leinsterSchoolsResults] = await Promise.all([
+  const [tipperaryCamogieResults, kilkennyCamogieResults, londonResults, munsterResults, munsterCupResults, leinsterResults, leinsterCamogieResults, ppsResults, corkPpsResults, munsterMcResults, munsterCamogieResults, heResults, leinsterSchoolsResults] = await Promise.all([
     fetchTipperaryCamogieFixtures().catch(() => []),
     fetchKilkennyAmogieCompetitions().then(dc => Promise.all(dc.map(c => fetchCacDirectCompetition('Kilkenny', 'kilkennycamogie.ie', c, cacDebug)))).catch(() => []),
     fetchLondonFixtures().catch(() => []),
@@ -3892,6 +3909,7 @@ async function scrapeGroupE(kv) {
     fetchLeinsterClubFixtures(clubReg).catch(() => []),
     fetchLeinsterCamogieFixtures(clubReg).catch(() => []),
     fetchPpsCompetitions(cacDebug).catch(() => []),
+    fetchCorkPpsFixtures().catch(() => []),
     fetchMunsterMatchCentre().catch(() => []),
     fetchMunsterCamogieFixtures(cacDebug).catch(() => []),
     fetchHigherEducationFixtures(kv).catch(() => []),
@@ -3906,6 +3924,7 @@ async function scrapeGroupE(kv) {
     ...leinsterResults,
     ...leinsterCamogieResults,
     ...ppsResults,
+    ...corkPpsResults,
     ...munsterMcResults,
     ...munsterCamogieResults,
     ...heResults,
