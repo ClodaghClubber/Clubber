@@ -567,8 +567,20 @@ function matchClubberGame(g, rows, deps, taken) {
   }
   // 3. One club matches: the only fixture that day for that club
   const ids = [g.clubId, g.competitorClubId].filter(Boolean);
+  // A fixture with both clubs known whose other club is a different club
+  // from Clubber's is a different game (same club, another opponent that day)
+  const sameOpponent = r => {
+    if (!g.clubId || !g.competitorClubId || !r.p.clubId || !r.p.competitorClubId) return true;
+    const sharedIsHome = r.p.clubId === g.clubId || r.p.clubId === g.competitorClubId;
+    const ourOther = sharedIsHome ? r.p.competitorClubId : r.p.clubId;
+    const theirOther = [r.p.clubId, r.p.competitorClubId].includes(g.clubId) ? g.competitorClubId : g.clubId;
+    if (ourOther === theirOther) return true;
+    const theirName = theirOther === g.clubId ? g.club : g.competitorClubName;
+    const a = norm(sharedIsHome ? r.f.teamB : r.f.teamA), b = norm(theirName);
+    return !!a && !!b && (a === b || (Math.min(a.length, b.length) >= 5 && (a.includes(b) || b.includes(a))));
+  };
   const day = rows.filter(r => open(r) && r.p.date === g.date &&
-    (ids.includes(r.p.clubId) || ids.includes(r.p.competitorClubId)));
+    (ids.includes(r.p.clubId) || ids.includes(r.p.competitorClubId)) && sameOpponent(r));
   if (day.length === 1) return { row: day[0], how: 'one-club' };
   if (day.length > 1) return { ambiguous: day };
   return null;

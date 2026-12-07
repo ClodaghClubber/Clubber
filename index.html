@@ -5195,6 +5195,11 @@ function utcToDublinDate(date, time) {
   const d = new Date(date + 'T' + (time || '12:00') + ':00Z');
   return d.toLocaleDateString('en-CA', { timeZone: 'Europe/Dublin' });
 }
+// Two names for the same club (e.g. one club under two Clubber IDs)
+function sameClubName(a, b) {
+  const x = normClubName(a || ''), y = normClubName(b || '');
+  return !!x && !!y && (x === y || (Math.min(x.length, y.length) >= 5 && (x.includes(y) || y.includes(x))));
+}
 async function runClubberCheck() {
   if (!_clubberCheckReady.fixtures || !_clubberCheckReady.lookup) return;
   let games;
@@ -5216,6 +5221,9 @@ async function runClubberCheck() {
   const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Europe/Dublin' });
   const dayDiff = (a, b) => Math.round((new Date(a) - new Date(b)) / 864e5);
   const result = {}, toSave = [];
+  // Game ID -> the fixture holding it
+  const heldBy = new Map();
+  fixtures.forEach(x => { if (x.clubberGameId && !heldBy.has(x.clubberGameId)) heldBy.set(x.clubberGameId, x.id); });
   for (const f of fixtures) {
     if (!f.date || f.date < today) continue;
     let p;
@@ -5241,13 +5249,21 @@ async function runClubberCheck() {
     let otherClub = null;
     if (!g) {
       const ids = [p.clubId, p.competitorClubId].filter(Boolean);
-      const day = games.filter(c => c.date === p.date && (ids.includes(c.clubId) || ids.includes(c.competitorClubId)) && sameComp(c));
+      // (not a game another fixture already holds)
+      const day = games.filter(c => c.date === p.date && (ids.includes(c.clubId) || ids.includes(c.competitorClubId)) && sameComp(c)
+        && (!heldBy.has(c.id) || heldBy.get(c.id) === f.id));
       if (day.length === 1) {
-        g = day[0];
-        // Our ID for the other club, where Clubber has a different one
-        const ourOther = ids.includes(g.clubId) ? (g.clubId === p.clubId ? p.competitorClubId : p.clubId) : '';
-        const theirOther = g.clubId === p.clubId || g.clubId === p.competitorClubId ? g.competitorClubId : g.clubId;
-        if (ourOther && theirOther && ourOther !== theirOther) otherClub = theirOther === g.clubId ? g.club : g.competitorClubName;
+        const c = day[0];
+        // Our club ID for the other side, where Clubber has a different one
+        const sharedIsHome = c.clubId === p.clubId || c.competitorClubId === p.clubId;
+        const ourOther = sharedIsHome ? p.competitorClubId : p.clubId;
+        const theirOther = ids.includes(c.clubId) ? c.competitorClubId : c.clubId;
+        const theirOtherName = theirOther === c.clubId ? c.club : c.competitorClubName;
+        if (ourOther && theirOther && ourOther !== theirOther) {
+          // Only the same game if it's the same opponent under another
+          // Clubber ID - never a different opponent on the same day
+          if (sameClubName(sharedIsHome ? f.teamB : f.teamA, theirOtherName)) { g = c; otherClub = theirOtherName; }
+        } else g = c;
       }
     }
     if (!g) continue;
