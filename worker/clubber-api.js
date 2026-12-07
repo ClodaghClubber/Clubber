@@ -576,7 +576,7 @@ function matchClubberGame(g, rows, deps, taken) {
     const theirOther = [r.p.clubId, r.p.competitorClubId].includes(g.clubId) ? g.competitorClubId : g.clubId;
     if (ourOther === theirOther) return true;
     const theirName = theirOther === g.clubId ? g.club : g.competitorClubName;
-    const a = norm(sharedIsHome ? r.f.teamB : r.f.teamA), b = norm(theirName);
+    const a = norm(sharedIsHome ? r.f.teamB : r.f.teamA).replace(/ /g, ''), b = norm(theirName).replace(/ /g, '');
     return !!a && !!b && (a === b || (Math.min(a.length, b.length) >= 5 && (a.includes(b) || b.includes(a))));
   };
   const day = rows.filter(r => open(r) && r.p.date === g.date &&

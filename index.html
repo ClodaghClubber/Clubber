@@ -5197,7 +5197,7 @@ function utcToDublinDate(date, time) {
 }
 // Two names for the same club (e.g. one club under two Clubber IDs)
 function sameClubName(a, b) {
-  const x = normClubName(a || ''), y = normClubName(b || '');
+  const x = normClubName(a || '').replace(/[^a-z0-9]/g, ''), y = normClubName(b || '').replace(/[^a-z0-9]/g, '');
   return !!x && !!y && (x === y || (Math.min(x.length, y.length) >= 5 && (x.includes(y) || y.includes(x))));
 }
 async function runClubberCheck() {
