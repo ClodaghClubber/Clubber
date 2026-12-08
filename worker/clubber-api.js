@@ -201,6 +201,18 @@ export function buildView(R, state, deps) {
 function clubberToDublinTime(deps, g) {
   try { return deps.clubberToDublin(g.date, g.time); } catch { return null; }
 }
+// Same rule as clubberWrongOpponent in index.html
+function wrongOpponent(g, p, f) {
+  if (!g || !p || !g.clubId || !g.competitorClubId || !p.clubId || !p.competitorClubId) return false;
+  const ours = [p.clubId, p.competitorClubId], theirs = [g.clubId, g.competitorClubId];
+  if (!ours.some(id => theirs.includes(id))) return false;
+  const n = s => norm(s).replace(/ /g, '');
+  const same = (a, b) => { a = n(a); b = n(b); return !!a && !!b && (a === b || (Math.min(a.length, b.length) >= 5 && (a.includes(b) || b.includes(a)))); };
+  const ourName = id => id === p.clubId ? f.teamA : f.teamB;
+  const theirName = id => id === g.clubId ? g.club : g.competitorClubName;
+  const theirsLeft = theirs.filter(id => !ours.includes(id));
+  return !ours.filter(id => !theirs.includes(id)).every(o => theirsLeft.some(t => same(ourName(o), theirName(t))));
+}
 export function toApiFixture(R, f, ctx) {
   let payloadRes;
   try { payloadRes = R.buildGamePayload(f); }
@@ -212,11 +224,16 @@ export function toApiFixture(R, f, ctx) {
   const t24 = R.from12h(f.time || '');
   const ovr = f._kind === 'scraped' ? (ctx.overrides[f._origKey] || {}) : {};
   const edited = f._kind === 'scraped' ? EDIT_FIELDS.filter(k => ovr[k] !== undefined) : [];
-  const gameId = f.clubberGameId || '';
-  let live = null, differences = [];
+  let gameId = f.clubberGameId || '';
+  let live = null, differences = [], wrongLink = false;
   if (gameId && ctx.gamesById) {
     const g = ctx.gamesById.get(gameId);
-    if (g) {
+    // A saved Game ID for a game against a different opponent: not this
+    // fixture's game (as the dashboard's Clubber check)
+    if (g && wrongOpponent(g, payloadRes.payload, f)) {
+      wrongLink = true; gameId = '';
+      payloadRes.warnings = [...payloadRes.warnings, `Saved Clubber game ${g.id} is ${String(g.club || '').trim()} v ${String(g.competitorClubName || '').trim()} - a different game, so it's ignored`];
+    } else if (g) {
       const c = clubberToDublinTime(ctx.deps, g);
       live = { date: c ? c.date : g.date, time: c && c.time ? c.time : null, site: g.site, grade: g.grade || '', price: g.price ?? null };
       if (c && c.date !== f.date) differences.push({ field: 'date', clubber: c.date, dashboard: f.date });
@@ -246,7 +263,7 @@ export function toApiFixture(R, f, ctx) {
     edited,
     missing: { date: R.isDateMissing(f), time: R.isTimeMissing(f), teams: R.isResultPending(f) },
     clubber: {
-      created: !!f.clubberCreated,
+      created: !!f.clubberCreated && !wrongLink,
       gameId: gameId || null,
       pick: !!f.clubberPick,
       hero: !!f.hero,

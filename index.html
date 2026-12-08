@@ -2704,12 +2704,12 @@ function getFiltered(){
     if(dateFrom.value && f.date<dateFrom.value) return false;
     if(dateTo.value && f.date>dateTo.value) return false;
     if(changesOnlyFilter){const _c=fixtureChangelog[stableKeyOf(f)];if(!_c||(_c.type!=='changed'&&_c.type!=='removed'&&_c.type!=='new')) return false;}
-    if(clubberFilterVal==='yes' && !f.clubberCreated) return false;
-    if(clubberFilterVal==='no' && f.clubberCreated) return false;
+    if(clubberFilterVal==='yes' && !inClubber(f)) return false;
+    if(clubberFilterVal==='no' && inClubber(f)) return false;
     const _cc=clubberCheck&&clubberCheck[f.id]; // clubberCheck: see runClubberCheck (undefined on first render)
     if(clubberFilterVal==='differs' && !(_cc&&_cc.diffs.length)) return false;
     // (today's games drop off Clubber's feed once they start, so not those)
-    if(clubberFilterVal==='missing' && (f.clubberCreated || f.status!=='Approved' || _cc || f.date<=new Date().toLocaleDateString('en-CA',{timeZone:'Europe/Dublin'}))) return false;
+    if(clubberFilterVal==='missing' && (inClubber(f) || f.status!=='Approved' || (_cc && !_cc.wrongLink) || f.date<=new Date().toLocaleDateString('en-CA',{timeZone:'Europe/Dublin'}))) return false;
     const selHighlights=msGetValues('highlightFilter');
     if(selHighlights.length){
       const match=selHighlights.some(v=>(v==='Clubber Pick'&&f.clubberPick)||(v==='Hero Section'&&f.hero));
@@ -2759,7 +2759,7 @@ function render(){
     const _chgBadge=_chg&&_chg.type!=='unchanged'?`<span class="badge-chg badge-chg-${_chg.type}" style="cursor:default;">${_chgLabel}</span>`:'';
     tr.innerHTML=`
       <td style="white-space:nowrap;"><input type="checkbox" data-id="${f.id}" ${selected.has(f.id)?'checked':''}><button class="edit-btn" data-edit-id="${f.id}" title="Edit fixture" style="background:none;border:none;cursor:pointer;color:var(--muted);font-size:13px;padding:0 4px;vertical-align:middle;opacity:.6;">✎</button></td>
-      <td style="text-align:center;">${f.clubberCreated?'<span class="badge-clubber-created" data-unmark-clubber="'+f.id+'" title="Click to unmark as Clubber" style="cursor:pointer;">✓ Clubber</span>':missingInfoBadges(f)}${clubberDiffHtml(f)}</td>
+      <td style="text-align:center;">${inClubber(f)?'<span class="badge-clubber-created" data-unmark-clubber="'+f.id+'" title="Click to unmark as Clubber" style="cursor:pointer;">✓ Clubber</span>':missingInfoBadges(f)}${clubberDiffHtml(f)}</td>
       <td style="white-space:nowrap;">${f.county}</td>
       <td>${f.code||''}</td>
       <td>${teamCellHtml(f,'A')}</td>
@@ -3000,7 +3000,7 @@ async function exportSelectedToExcel(){
     const timeVal=/^\d{1,2}:\d{2}$/.test(t24)?(()=>{ const [hh,mm]=t24.split(':').map(Number); return (hh*60+mm)/1440; })():(f.time||'TBC');
     const round=(f.round||'').replace(/^Round\s+(\d+)$/i,'R$1');
     const row=ws.addRow([
-      f.status==='Rejected'?'Reject':f.status, f.clubberCreated?'Yes':'No', f.county, f.teamA, f.teamB,
+      f.status==='Rejected'?'Reject':f.status, inClubber(f)?'Yes':'No', f.county, f.teamA, f.teamB,
       dateVal, DAYS[dateVal.getUTCDay()], timeVal, f.venue||'', f.competition||'', round,
       f.code||'', f.unit||'', abbreviateFixture(f.competition,f.round,f.code), f.videographer||'',
       f.clubberPick?'Yes':'', f.hero?'Yes':''
@@ -3018,7 +3018,7 @@ async function exportSelectedToExcel(){
       }
     });
     const st=EXPORT_STATUS_STYLE[f.status]; if(st) row.getCell(1).fill=fillOf(st);
-    row.getCell(2).fill=fillOf(f.clubberCreated?'00B050':'FF0000');
+    row.getCell(2).fill=fillOf(inClubber(f)?'00B050':'FF0000');
     row.getCell(6).numFmt='d-mmm';
     if(typeof timeVal==='number') row.getCell(8).numFmt='h:mm AM/PM';
   });
@@ -3088,7 +3088,8 @@ function buildClubberResults(selFixtures) {
     if(proposed&&f.status!=='Approved') return{fixture:f,payload,errors,warnings,unmapped,venue,gameId:'',ok:errors.length===0,skipped:true,proposed:true};
     // Already in Clubber: send its Game ID so the upload updates that game
     const chk=clubberCheck&&clubberCheck[f.id];
-    const gameId=f.clubberGameId||(chk&&chk.game&&chk.game.id)||'';
+    // (never a wrong link - a game against a different opponent)
+    const gameId=chk&&chk.wrongLink?'':(f.clubberGameId||(chk&&chk.game&&chk.game.id)||'');
     const out=gameId&&payload?toClubberUpdate(gameId,payload):payload;
     return{fixture:f,payload:out,errors,warnings,unmapped,venue,gameId,clubberGame:chk&&chk.game&&chk.game.id===gameId?chk.game:null,clubberDiffs:chk&&chk.game&&chk.game.id===gameId?chk.diffs:null,ok:errors.length===0,skipped:false};
   });
@@ -3947,6 +3948,21 @@ document.getElementById('userBtn').addEventListener('click', () => {
 
 // ---- Status history modal (removed — now merged into per-fixture history) ----
 
+// Not in Clubber = no Clubber game: clear the Game ID too, and record it
+// in the fixture's history (the badge, and "Unlink" on a wrong link)
+function unlinkClubber(f){
+  const oldGameId=f.clubberGameId||'';
+  const clear={clubberCreated:false,clubberGameId:'',clubberVenue:''};
+  Object.assign(f,clear);
+  const fk=f._origKey||keyOf(f);
+  fixtureOverrides[fk]=Object.assign(fixtureOverrides[fk]||{},clear);
+  saveOverrides();
+  if(!f.manual) syncOverrides([{key:fk,fields:clear}]);
+  if(f.manual){const mf=manualFixtures.find(m=>String(m.id)===String(f.id));if(mf)Object.assign(mf,clear);saveManualFixtures();}
+  if(clubberCheck&&clubberCheck[f.id]) delete clubberCheck[f.id];
+  shareEdit(stableKeyOf(f),[{field:'In Clubber',from:'Yes',to:'No'}],oldGameId?'Unlinked from Clubber game '+oldGameId:'');
+  saveCache(); render();
+}
 // ---- Inline socials editing ----
 document.getElementById('tbody').addEventListener('click',e=>{
   const histBtn=e.target.closest('.hist-btn');
@@ -3956,20 +3972,7 @@ document.getElementById('tbody').addEventListener('click',e=>{
   if(unmarkBadge){
     const id=unmarkBadge.dataset.unmarkClubber;
     const f=fixtures.find(fx=>fx.id==id);
-    if(f){
-      // Not in Clubber = no Clubber game: clear its Game ID too
-      const oldGameId=f.clubberGameId||'';
-      const clear={clubberCreated:false,clubberGameId:'',clubberVenue:''};
-      Object.assign(f,clear);
-      const fk=f._origKey||keyOf(f);
-      fixtureOverrides[fk]=Object.assign(fixtureOverrides[fk]||{},clear);
-      saveOverrides();
-      if(!f.manual) syncOverrides([{key:fk,fields:clear}]);
-      if(f.manual){const mf=manualFixtures.find(m=>m.id==id);if(mf)Object.assign(mf,clear);saveManualFixtures();}
-      if(clubberCheck&&clubberCheck[f.id]) delete clubberCheck[f.id];
-      shareEdit(stableKeyOf(f),[{field:'In Clubber',from:'Yes',to:'No'}],oldGameId?'Unlinked from Clubber game '+oldGameId:'');
-      saveCache(); render();
-    }
+    if(f) unlinkClubber(f);
     return;
   }
   const replayTd=e.target.closest('td[data-replay-id]');
@@ -5195,6 +5198,23 @@ function utcToDublinDate(date, time) {
   const d = new Date(date + 'T' + (time || '12:00') + ':00Z');
   return d.toLocaleDateString('en-CA', { timeZone: 'Europe/Dublin' });
 }
+// A saved Game ID whose Clubber game has one of our clubs playing a
+// different opponent (e.g. Clonakilty v St Brendan's saved on Clonakilty v
+// St Francis) - a wrong link. Only when a club ID is shared: a game with
+// none of our IDs was linked on purpose (clubs picked by hand in Clubber).
+function clubberWrongOpponent(g, p, f) {
+  if (!g || !p || !g.clubId || !g.competitorClubId || !p.clubId || !p.competitorClubId) return false;
+  const ours = [p.clubId, p.competitorClubId], theirs = [g.clubId, g.competitorClubId];
+  if (!ours.some(id => theirs.includes(id))) return false;
+  const ourName = id => id === p.clubId ? f.teamA : f.teamB;
+  const theirName = id => id === g.clubId ? g.club : g.competitorClubName;
+  const theirsLeft = theirs.filter(id => !ours.includes(id));
+  return !ours.filter(id => !theirs.includes(id)).every(o => theirsLeft.some(t => sameClubName(ourName(o), theirName(t))));
+}
+// In Clubber, unless the Clubber check found its saved Game ID is a wrong link
+function inClubber(f) {
+  return !!f.clubberCreated && !(clubberCheck && clubberCheck[f.id] && clubberCheck[f.id].wrongLink);
+}
 // Two names for the same club (e.g. one club under two Clubber IDs)
 function sameClubName(a, b) {
   const x = normClubName(a || '').replace(/[^a-z0-9]/g, ''), y = normClubName(b || '').replace(/[^a-z0-9]/g, '');
@@ -5231,6 +5251,10 @@ async function runClubberCheck() {
     if (!p) continue;
     // A Game ID saved earlier (from the feed or a Clubber export) identifies it
     const known = f.clubberGameId && gameById.get(f.clubberGameId);
+    if (known && clubberWrongOpponent(known, p, f)) {
+      result[f.id] = { wrongLink: true, game: known, diffs: [], venue: '' };
+      continue;
+    }
     if (!known && !p.clubId && !p.competitorClubId) continue;
     // Same competition for rugby (men's and women's teams share club IDs);
     // same code for GAA (hurling v camogie between the same clubs)
@@ -5341,8 +5365,14 @@ function importClubberGameDetails(list) {
 }
 function clubberDiffHtml(f) {
   const c = clubberCheck && clubberCheck[f.id]; // undefined during the first render
-  if (!c || !c.diffs.length) return '';
   const esc = t => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+  if (c && c.wrongLink) {
+    const g = c.game, when = utcToDublinDate(g.date, g.time);
+    return '<div><span class="badge-clubber-differs" title="The Clubber Game ID saved on this fixture is a game against a different opponent, so it is not treated as In Clubber">⚠ Wrong Clubber link</span></div>'
+      + '<div class="clubber-diff-list">Linked to ' + esc((g.club || '').trim() + ' v ' + (g.competitorClubName || '').trim()) + ' (' + esc(when) + ')'
+      + '<br><button class="clubber-venue-ok" data-unlink-clubber="' + esc(f.id) + '" title="Clear the Game ID; the fixture goes back to not In Clubber">Unlink</button></div>';
+  }
+  if (!c || !c.diffs.length) return '';
   const when = _clubberGamesAt ? ' (Clubber checked ' + new Date(_clubberGamesAt).toLocaleTimeString('en-IE', { hour: '2-digit', minute: '2-digit' }) + ')' : '';
   // Clubber's feed has no venues: after checking Clubber, "Clubber has this
   // venue" records it as sent and clears the venue line
@@ -5351,6 +5381,14 @@ function clubberDiffHtml(f) {
   return '<div><span class="badge-clubber-differs" title="' + esc(c.diffs.join('\n') + when) + '">⚠ Clubber differs</span></div>'
     + '<div class="clubber-diff-list">' + c.diffs.map(esc).join('<br>') + venueOk + '</div>';
 }
+// "Unlink" on a wrong Clubber link
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-unlink-clubber]');
+  if (!b) return;
+  e.stopPropagation();
+  const f = fixtures.find(x => String(x.id) === b.dataset.unlinkClubber);
+  if (f) unlinkClubber(f);
+});
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-clubber-venue-ok]');
   if (!b) return;
@@ -5816,7 +5854,7 @@ function renderVidView() {
   const filter = document.getElementById('vidViewFilter')?.value || 'clubber';
   const today = new Date().toISOString().slice(0, 10);
   let viewFixtures = [...fixtures].filter(f => f.date);
-  if (filter === 'clubber') viewFixtures = viewFixtures.filter(f => f.clubberCreated && f.date >= today);
+  if (filter === 'clubber') viewFixtures = viewFixtures.filter(f => inClubber(f) && f.date >= today);
   if (filter === 'upcoming') viewFixtures = viewFixtures.filter(f => f.date >= today);
   if (filter === 'unassigned') viewFixtures = viewFixtures.filter(f => !f.videographer && f.date >= today);
   // Sport: GAA, Rugby, or both (remembered per browser)
@@ -7350,7 +7388,7 @@ let currentIsAdmin = false;
         '<td style="white-space:nowrap;"><button type="button" class="edit-btn ap-edit" data-edit-id="'+esc(f.id)+'" title="Edit fixture" style="background:none;border:none;cursor:pointer;color:var(--muted);font-size:13px;padding:0 4px 0 0;opacity:.6;">&#9998;</button><button type="button" class="ap-hist" data-hist-sk="'+esc(stableKeyOf(f))+'" data-hist-id="'+esc(f.id)+'" title="View change history" style="background:none;border:none;cursor:pointer;color:var(--muted);padding:0 4px 0 0;vertical-align:middle;opacity:.6;"><svg width="14" height="14" viewBox="0 0 28 28" fill="none" xmlns="http://www.w3.org/2000/svg"><circle cx="14" cy="14" r="11" stroke="currentColor" stroke-width="1.6"/><path d="M14 8v6l4 2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>'+esc(f.date)+'</td><td>'+esc(f.day||dayName(f.date))+'</td>'+
         '<td style="white-space:nowrap;">'+esc(f.time||'TBC')+'</td><td>'+esc(f.county)+'</td><td>'+esc(f.code)+'</td>'+
         '<td>'+teamCellHtml(f,'A')+'</td><td>'+teamCellHtml(f,'B')+'</td><td>'+esc(f.venue)+'</td><td>'+esc(f.competition)+'</td><td>'+esc(f.round)+'</td>'+
-        '<td class="ap-plain">'+(f.clubberCreated?'<span class="ai-ok" title="In Clubber">&#10003;</span>':missingInfoBadges(f)||'<span style="color:var(--reject);font-weight:700;" title="Not in Clubber yet">&#10007;</span>')+clubberDiffHtml(f)+'</td><td class="ap-plain">'+(f.clubberPick?'&#9733;':'')+'</td></tr>';
+        '<td class="ap-plain">'+(inClubber(f)?'<span class="ai-ok" title="In Clubber">&#10003;</span>':missingInfoBadges(f)||'<span style="color:var(--reject);font-weight:700;" title="Not in Clubber yet">&#10007;</span>')+clubberDiffHtml(f)+'</td><td class="ap-plain">'+(f.clubberPick?'&#9733;':'')+'</td></tr>';
     });
     els('apBody').innerHTML=html||'<tr><td colspan="12" style="color:var(--muted);padding:16px;">No approved fixtures match these filters.</td></tr>';
   };
