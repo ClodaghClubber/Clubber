@@ -268,7 +268,8 @@ paths:
                     properties:
                       gameId: { type: string, format: uuid }
                       unlink: { type: boolean, description: 'true = deleted in Clubber; see /clubber/games/unlink' }
-                      clubId: { type: string, format: uuid, description: Home club; clubId and/or competitorClubId is required }
+                      fixtureId: { type: string, description: 'The dashboard fixture the game was created from (its id in GET /fixtures). Links it to that fixture with no matching; then clubId / competitorClubId are optional' }
+                      clubId: { type: string, format: uuid, description: 'Home club; clubId and/or competitorClubId is required unless fixtureId is sent' }
                       competitorClubId: { type: string, format: uuid }
                       date: { type: string, description: 'YYYY-MM-DD UTC' }
                       time: { type: string, description: 'HH:MM UTC; 00:01 = no time yet' }
@@ -300,15 +301,17 @@ paths:
                       unchanged: { type: integer }
                       unmatched: { type: integer }
                       ambiguous: { type: integer }
+                      fixtureNotFound: { type: integer }
                   results:
                     type: array
                     items:
                       type: object
                       properties:
                         gameId: { type: string }
-                        result: { type: string, enum: [created, updated, unchanged, unmatched, ambiguous, unlinked, not_found] }
+                        result: { type: string, enum: [created, updated, unchanged, unmatched, ambiguous, fixture_not_found, unlinked, not_found] }
                         id: { type: string, description: The dashboard fixture }
-                        matchedBy: { type: string, enum: [gameId, clubs, clubs-moved, one-club] }
+                        matchedBy: { type: string, enum: [fixtureId, gameId, clubs, clubs-moved, one-club] }
+                        alsoLinkedTo: { type: array, items: { type: string }, description: Other fixtures already holding this Game ID (left unchanged) }
                         changed: { type: array, items: { type: string } }
                         skipped: { type: array, items: { type: string } }
                         message: { type: string }

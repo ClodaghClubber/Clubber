@@ -528,9 +528,13 @@ function validateClubberGame(g, i) {
     if (g[k] != null && typeof g[k] !== 'string') throw new ApiError(400, 'invalid_game', `${where}.${k} must be a string`);
     if (typeof g[k] === 'string' && g[k].length > 300) throw new ApiError(400, 'invalid_game', `${where}.${k} is too long`);
   }
-  if (!g.clubId && !g.competitorClubId) throw new ApiError(400, 'invalid_game', `${where} needs clubId and/or competitorClubId`);
+  // fixtureId: the dashboard fixture this game was created from (its "id"
+  // in GET /fixtures) - links it directly, with no matching
+  if (g.fixtureId != null && (typeof g.fixtureId !== 'string' || !/^[fm]_[A-Za-z0-9_-]+$/.test(g.fixtureId) || g.fixtureId.length > 600))
+    throw new ApiError(400, 'invalid_game', `${where}.fixtureId must be a dashboard fixture id (from GET /fixtures)`);
+  if (!g.fixtureId && !g.clubId && !g.competitorClubId) throw new ApiError(400, 'invalid_game', `${where} needs fixtureId, or clubId and/or competitorClubId`);
   return {
-    id, clubId: g.clubId || '', competitorClubId: g.competitorClubId || '', date: g.date,
+    id, fixtureId: g.fixtureId || '', clubId: g.clubId || '', competitorClubId: g.competitorClubId || '', date: g.date,
     time: g.time || '00:01', venue: (g.venue || '').trim(), round: (g.round || '').trim(), code: (g.code || '').trim(),
     championsType: (g.championsType || '').trim(), sportType: (g.sportType || '').trim(),
     club: g.club || '', competitorClubName: g.competitorClubName || '',
@@ -600,8 +604,18 @@ async function syncClubberGames(kv, deps, games, user, dryRun) {
     if (p || f.clubberGameId) rows.push({ f, p: p || {} });
   }
   const taken = new Set(), items = [], results = [];
+  // Fixtures named by fixtureId aren't free for matching other games
+  const named = new Set(games.filter(g => g.fixtureId).map(g => g.fixtureId));
+  const payloadOf = f => { try { return R.buildGamePayload(f).payload || {}; } catch { return {}; } };
   for (const g of games) {
-    const m = matchClubberGame(g, rows, deps, taken);
+    let m;
+    if (g.fixtureId) {
+      // Clubber says which fixture it is: no guessing
+      const f = findFixture(c.view, g.fixtureId);
+      if (!f) { results.push({ gameId: g.id, fixtureId: g.fixtureId, result: 'fixture_not_found', message: 'No dashboard fixture has this id (it may have been removed, or its source website changed its date or teams) - check GET /fixtures, or send the game without fixtureId to match it by clubs and date' }); continue; }
+      if (taken.has(f.id)) { results.push({ gameId: g.id, fixtureId: g.fixtureId, result: 'ambiguous', message: 'Another game in this request is linked to the same fixture' }); continue; }
+      m = { row: rows.find(r => r.f.id === f.id) || { f, p: payloadOf(f) }, how: 'fixtureId' };
+    } else m = matchClubberGame(g, rows, deps, new Set([...taken, ...named]));
     if (!m) { results.push({ gameId: g.id, result: 'unmatched', message: 'No dashboard fixture matches these clubs, code and date' }); continue; }
     if (m.ambiguous) {
       results.push({ gameId: g.id, result: 'ambiguous', message: 'More than one dashboard fixture matches - link it with PATCH /fixtures/{id}',
@@ -632,7 +646,10 @@ async function syncClubberGames(kv, deps, games, user, dryRun) {
       if (f.teamACounty || f.teamBCounty) { patch.teamACounty = f.teamBCounty || ''; patch.teamBCounty = f.teamACounty || ''; }
     }
     items.push({ f, patch });
-    results.push({ gameId: g.id, id: f.id, result: scenario, matchedBy: m.how, ...(skipped.length ? { skipped } : {}) });
+    // Other fixtures still holding this Game ID (e.g. the same game listed
+    // under a county and its province) - left as they are, but reported
+    const also = m.how === 'fixtureId' ? c.view.filter(x => x.id !== f.id && x.clubberGameId && x.clubberGameId.toLowerCase() === g.id.toLowerCase()).map(x => x.id) : [];
+    results.push({ gameId: g.id, id: f.id, result: scenario, matchedBy: m.how, ...(skipped.length ? { skipped } : {}), ...(also.length ? { alsoLinkedTo: also } : {}) });
   }
   let changedById = new Map();
   if (items.length && !dryRun) {
@@ -655,7 +672,7 @@ async function syncClubberGames(kv, deps, games, user, dryRun) {
   const count = k => results.filter(r => r.result === k).length;
   return { ok: true, dryRun: !!dryRun,
     summary: { received: games.length, created: count('created'), updated: count('updated'), unchanged: count('unchanged'),
-      unmatched: count('unmatched'), ambiguous: count('ambiguous') },
+      unmatched: count('unmatched'), ambiguous: count('ambiguous'), fixtureNotFound: count('fixture_not_found') },
     results };
 }
 
