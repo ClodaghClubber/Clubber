@@ -1256,8 +1256,12 @@ function isCarlowUnderage(h) {
 }
 
 // ---- Carlow: live scraper ----
-// Scrapes carlowgaa.ie/fixtures/ for the 4 target competitions.
-// Falls back to empty array if the fetch fails.
+// Scrapes carlowgaa.ie/fixtures/ for the target competitions (and every
+// underage grade). Falls back to empty array if the fetch fails.
+// The site (behind Cloudflare) refuses a browser-like User-Agent from a
+// worker (520) but serves a plain one. The bare page only lists the next
+// week, so ask for all codes / grades from a week ago to 5 months ahead.
+const CARLOW_WINDOW_BACK_DAYS = 7;
 async function fetchCarlowFixtures() {
   const TARGET_COMPS = [
     { pattern: /senior football championship/i,       name: 'Senior Football Championship' },
@@ -1270,12 +1274,12 @@ async function fetchCarlowFixtures() {
     { pattern: /junior ['''']?c['''']? (football )?championship/i, name: "Junior 'C' Football Championship" },
   ];
   try {
-    const res = await fetch('https://carlowgaa.ie/fixtures/', {
-      headers: {
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
-        'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-        'Accept-Language': 'en-GB,en;q=0.9',
-      }
+    const day = 864e5, iso = t => new Date(t).toISOString().slice(0, 10) + 'T00:00:00Z';
+    const from = iso(Date.now() - CARLOW_WINDOW_BACK_DAYS * day), to = iso(Date.now() + 150 * day);
+    const url = 'https://carlowgaa.ie/fixtures/?countyBoardID=3&fixturesOnly=Y&compStyle=&compLevel=&daysAfter=150'
+      + '&dateFrom=' + encodeURIComponent(from) + '&dateTo=' + encodeURIComponent(to);
+    const res = await fetch(url, {
+      headers: { 'User-Agent': 'GAA-Fixtures-Dashboard/1.0', 'Accept': 'text/html' },
     });
     if (!res.ok) { console.error('fetchCarlowFixtures HTTP', res.status); return []; }
     const html = await res.text();
@@ -1290,7 +1294,7 @@ async function fetchCarlowFixtures() {
       if (!comp) continue;
       // Extract round from competition header "Sponsor Competition - Round - Year"
       const headerDash = lines[i].split(/\s*-\s*/);
-      const round = headerDash.length >= 3 ? headerDash[headerDash.length - 2].trim() : '';
+      const round = headerDash.length >= 3 ? headerDash.slice(1, /^20\d\d$/.test(headerDash[headerDash.length - 1].trim()) ? -1 : undefined).join(' ').trim() : '';
       // Next non-empty line should be "Team A vs Team B"
       const matchLine = lines[i + 1] || '';
       const vsMatch = matchLine.match(/^(.+?)\s+vs\s+(.+)$/i);
@@ -1307,7 +1311,9 @@ async function fetchCarlowFixtures() {
       const [d, m, y] = parts[0].split('-');
       const MONTHS = ['January','February','March','April','May','June','July','August','September','October','November','December'];
       const date = `${parseInt(d,10)} ${MONTHS[parseInt(m,10)-1]} ${y}`;
-      const timePart = parts[1]; // e.g. "7:00 pm"
+      // "7:00 pm" -> "19:00" (as the hand-kept list, so the two dedup)
+      const tm = parts[1].match(/^(\d{1,2}):(\d{2})\s*([ap])\.?m/i);
+      const timePart = tm ? String((+tm[1] % 12) + (/p/i.test(tm[3]) ? 12 : 0)).padStart(2, '0') + ':' + tm[2] : parts[1];
       const venue = parts.slice(2).join('/').trim();
       // "Kildavin \ Clonegal" -> "Kildavin / Clonegal" (as mapped)
       const team = t => t.trim().replace(/\s*\\\s*/g, ' / ');
@@ -3829,7 +3835,11 @@ async function scrapeGroupB(kv) {
     ...kildareResults.map(fixNames),
     ...KILDARE_FIXTURES,
     ...carlowLiveResults,
-    ...CARLOW_FIXTURES, // always include static; dedup in writeGroupCache handles overlap
+    // Hand-kept Carlow games: all of them if the site couldn't be read, else
+    // only those from before the live window (so a moved game doesn't linger)
+    ...(carlowLiveResults.length
+      ? CARLOW_FIXTURES.filter(f => toIsoDate(f.date) < new Date(Date.now() - CARLOW_WINDOW_BACK_DAYS * 864e5).toISOString().slice(0, 10))
+      : CARLOW_FIXTURES),
     ...louthLiveResults,
     ...LOUTH_FIXTURES.filter(f => !/^Winner|^Loser/i.test(f.teamA) && !/^Winner|^Loser/i.test(f.teamB)), // always include static; dedup in writeGroupCache handles overlap
   ];
