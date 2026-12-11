@@ -2186,12 +2186,15 @@ async function fetchCacUnderage(src, sport, grade, debug) {
     const rows = [];
     parseCacHtmlDirect(json.html, rows, src.county, '');
     for (const r of rows) {
-      if (!isTopUnderage(r._rawComp, src)) continue;
+      // Tipperary writes football ages as "U/21B" (in quotes): read it as U21B (football
+      // only - Tipperary's U21 hurling already comes through under its own names)
+      const raw = sport === 'football' ? decodeEntities(r._rawComp || '').replace(/["\u201c\u201d]/g, '').replace(/\bU\/(\d\d)/gi, 'U$1') : r._rawComp;
+      if (!isTopUnderage(raw, src)) continue;
       const { _rawComp, ...f } = r;
-      const cr = underageCompAndRound(_rawComp, sport);
+      const cr = underageCompAndRound(raw, sport);
       if (UNDERAGE_SIDE_ROUND.test(cr.round)) continue;
       // Every-division ages: name the division ("... Division 2", not "Group 2")
-      const dv = (src.allDivisionsAges || []).includes(underageAge(_rawComp)) && _rawComp.match(/\bDivision\s+(\w+)/i);
+      const dv = (src.allDivisionsAges || []).includes(underageAge(raw)) && raw.match(/\bDivision\s+(\w+)/i);
       if (dv) cr.competition = cr.competition.replace(new RegExp(` Group ${dv[1]}$`), '') + ` Division ${dv[1]}`;
       // Offaly: "St Rynagh's (Football)" - the club's football side
       const team = t => (t || '').replace(/\s*\((?:football|hurling)\)$/i, '');
@@ -2253,7 +2256,8 @@ async function scrapeGroupF(kv) {
 // on carlowgaa.ie, and for historical rounds already passed.
 const CARLOW_FIXTURES = [];
 
-// Carlow - Under 21 championships (source: carlowgaa.ie/fixtures/ 30 Nov 2026;
+// Carlow - Under 21 championships (source: carlowgaa.ie/fixtures/ 30 Nov 2026,
+// U21 football finals / B replay added 11 Dec 2026;
 // the site blocks the worker, so the live scraper gets nothing). Names as the
 // live scraper would give them, so the two dedup if it ever gets through.
 [
@@ -2264,6 +2268,9 @@ const CARLOW_FIXTURES = [];
  ['Michael Davitts','Rathvilly/Rathbhile','6 December 2026','19:00','Pitch 1 Netwatch Centre of Excellence','Under 21 Football A Championship','Semi Final'],
  ['Ballinkillen','Naomh Brid GAA','13 December 2026','12:30','Netwatch Cullen Park, Carlow','U 21 Hurling B Championship','Final'],
  ['Mt Leinster Rangers','Carlow Town Hurling Club','13 December 2026','14:15','Netwatch Cullen Park, Carlow','Under 21 Hurling A Championship','Final'],
+ ['Grange','Clonmore','19 December 2026','17:15','Netwatch Cullen Park, Carlow','U21 C Football Championship','Final'],
+ ['Palatine','Rathvilly/Rathbhile','19 December 2026','19:00','Netwatch Cullen Park, Carlow','Under 21 Football A Championship','Final'],
+ ['Kildavin / Clonegal','Fenagh','19 December 2026','19:00','Pitch 1 Netwatch Centre of Excellence','Under 21 Football B Championship','Semi Final Replay'],
 ].forEach(r=>CARLOW_FIXTURES.push(mkStatic('Carlow',r[0],r[1],r[2],r[3],r[4],r[5],r[6])));
 
 // Carlow - Senior Hurling Championship
