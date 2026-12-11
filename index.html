@@ -539,6 +539,7 @@
   </div>
   <div style="display:flex;align-items:center;gap:10px;padding-top:8px;white-space:nowrap;">
     <span id="authUserLabel" style="font-size:12px;color:var(--muted);"></span>
+    <button type="button" class="hdr-btn" id="refreshNowBtn" title="Re-read the source websites now instead of waiting for the hourly update">Refresh fixtures</button>
     <button type="button" class="hdr-btn" id="manageUsersBtn" style="display:none;">Manage users</button>
     <button type="button" class="hdr-btn" id="changePwBtn">Change password</button>
     <button id="logoutBtn" onclick="handleLogout()">Sign out</button>
@@ -1179,6 +1180,17 @@
 </div>
 
 <!-- Manage users (admins) -->
+<div id="refreshModal" class="um-modal">
+  <div class="modal-box" style="width:min(640px,96vw);">
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;">
+      <h2 style="margin:0;">Refresh fixtures now</h2>
+      <button type="button" class="um-close" data-close="refreshModal" aria-label="Close">&times;</button>
+    </div>
+    <p style="font-size:13px;color:var(--muted);margin:0 0 12px;">Each group is re-read from its websites every hour. Refresh one now to pick up a change straight away - it can take up to a minute. Counties typed in by hand (Carlow, Longford) only change when their list in the code is updated.</p>
+    <div id="refreshGroups" style="display:flex;flex-direction:column;gap:8px;"></div>
+    <div id="refreshMsg" style="margin-top:12px;font-size:13px;"></div>
+  </div>
+</div>
 <div id="usersModal" class="um-modal">
   <div class="modal-box" style="width:min(820px,96vw);">
     <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;">
@@ -7257,6 +7269,34 @@ let currentIsAdmin = false;
       }).join('');
     }catch(ex){ umErr(ex.message); }
   }
+  // ---- Refresh fixtures now (worker action refreshGroup) ----
+  const REFRESH_GROUPS=[
+    ['A','Cork, Waterford (incl. their underage)'],
+    ['B','Laois, Wexford, Kildare, Carlow, Louth'],
+    ['C','Kerry, Offaly, Tipperary (adult club)'],
+    ['D','Kilkenny, Meath, Monaghan, Roscommon, Longford, rugby'],
+    ['E','Munster, Leinster, schools, colleges, camogie, London'],
+    ['F','Minor / U20 / U21 (Kilkenny, Laois, Wexford, Monaghan, Meath, Offaly, Tipperary, Kerry, Kildare)'],
+  ];
+  const refreshBox=document.getElementById('refreshGroups'), refreshMsg=document.getElementById('refreshMsg');
+  refreshBox.innerHTML=REFRESH_GROUPS.map(([g,label])=>'<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;"><span style="font-size:13px;">'+label+'</span><button type="button" class="hdr-btn" data-refresh-group="'+g+'">Refresh now</button></div>').join('');
+  document.getElementById('refreshNowBtn').addEventListener('click',()=>{ refreshMsg.textContent=''; openM('refreshModal'); });
+  refreshBox.addEventListener('click',async e=>{
+    const b=e.target.closest('[data-refresh-group]'); if(!b) return;
+    const g=b.dataset.refreshGroup, label=(REFRESH_GROUPS.find(x=>x[0]===g)||[])[1]||g;
+    const btns=refreshBox.querySelectorAll('button'); btns.forEach(x=>x.disabled=true);
+    refreshMsg.style.color=''; refreshMsg.textContent='Refreshing '+label+'… this can take up to a minute.';
+    try{
+      const res=await authFetch(WORKER_URL,{method:'POST',body:JSON.stringify({action:'refreshGroup',group:g})});
+      const j=await res.json().catch(()=>({}));
+      if(!res.ok||!j.ok) throw new Error(j.error||('HTTP '+res.status));
+      refreshMsg.textContent='Done in '+j.seconds+'s: '+j.after+' fixtures in this group (was '+j.before+'). Reloading the dashboard…';
+      // (the new list can take up to a minute to reach every server)
+      setTimeout(()=>loadFixtures(true),3000);
+    }catch(err){
+      refreshMsg.style.color='var(--reject)'; refreshMsg.textContent='Refresh failed: '+err.message;
+    }finally{ btns.forEach(x=>x.disabled=false); }
+  });
   document.getElementById('manageUsersBtn').addEventListener('click',()=>{ notice(''); document.getElementById('umAddForm').reset(); openM('usersModal'); loadUsers(); });
   document.getElementById('umGen').addEventListener('click',()=>{ document.getElementById('umPass').value=genPass(); });
   document.getElementById('umAddForm').addEventListener('submit',async e=>{

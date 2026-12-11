@@ -4599,6 +4599,36 @@ export default {
           if (authResp) return authResp;
         }
 
+        // "Refresh now" (signed-in users): re-read one group's websites
+        // straight away instead of waiting for its hourly run. Only the
+        // scrape - not the alerts / checks that share some groups' runs.
+        if (body.action === 'refreshGroup') {
+          if (!kv) return jsonResp({ ok: false, error: 'KV not bound' }, 500);
+          const s = await getSessionUser(kv, request);
+          if (!s) return jsonResp({ ok: false, error: 'Sign in to refresh fixtures' }, 401);
+          const g = String(body.group || '').toUpperCase();
+          const groups = {
+            A: [CACHE_A_KEY, () => scrapeGroupA(kv)], B: [CACHE_B_KEY, () => scrapeGroupB(kv)],
+            C: [CACHE_C_KEY, () => scrapeGroupC(kv)], D: [CACHE_D_KEY, () => scrapeGroupD(kv, env)],
+            E: [CACHE_E_KEY, () => scrapeGroupE(kv)], F: [CACHE_F_KEY, () => scrapeGroupF(kv)],
+          };
+          if (!groups[g]) return jsonResp({ ok: false, error: 'Unknown group' }, 400);
+          // At most once every 2 minutes per group (the sites are read in full)
+          const lockKey = 'refreshLock_' + g;
+          const last = await kv.get(lockKey);
+          if (last && Date.now() - Date.parse(last) < 2 * 60 * 1000) {
+            return jsonResp({ ok: false, error: 'Those fixtures were refreshed less than 2 minutes ago - try again shortly' }, 429);
+          }
+          await kv.put(lockKey, new Date().toISOString(), { expirationTtl: 600 });
+          const [cacheKey, run] = groups[g];
+          const before = (await readGroupCache(kv, cacheKey)).length;
+          const t0 = Date.now();
+          await run();
+          const after = (await readGroupCache(kv, cacheKey)).length;
+          console.log('refreshGroup', g, 'by', s.username, before, '->', after);
+          return jsonResp({ ok: true, group: g, before, after, seconds: Math.round((Date.now() - t0) / 1000) });
+        }
+
         // User prefs (display name) — no auth required, keyed by clientId
         if (body.action === 'getPrefs') {
           if (!kv) return jsonResp({ ok: false, error: 'KV not bound' }, 500);
