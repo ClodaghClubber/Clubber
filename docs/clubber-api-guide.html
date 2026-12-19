@@ -83,7 +83,7 @@ footer { margin-top: 64px; color: var(--muted); font-size: 13px }
 <p class="lede">The Fixtures Dashboard as an API: every fixture it collects from county, provincial, college and rugby websites, its status, edits, crew and history, plus the Clubber game ready to create. It reads and writes the same data as the dashboard, so both can be used during the switch-over.</p>
 
 <div class="facts">
-  <div class="fact"><b>Base URL</b><span>https://gaa-fixtures-proxy-v2.clodagh-b01.workers.dev/api/v1</span></div>
+  <div class="fact"><b>Base URL</b><span>https://gaa-fixtures-proxy-v2.teamsheets.workers.dev/api/v1</span></div>
   <div class="fact"><b>Auth</b><span>Authorization: Bearer &lt;key&gt;</span></div>
   <div class="fact"><b>Format</b><span>JSON, UTF-8</span></div>
   <div class="fact"><b>Spec</b><span>docs/clubber-api.openapi.yaml</span></div>
@@ -96,7 +96,7 @@ footer { margin-top: 64px; color: var(--muted); font-size: 13px }
   <li>Load the fixtures for a date range with <code>GET /fixtures</code>, then poll <code>GET /changes</code> to stay up to date.</li>
 </ol>
 <pre><code>curl -H "Authorization: Bearer $FIXTURES_API_KEY" \
-  "https://gaa-fixtures-proxy-v2.clodagh-b01.workers.dev/api/v1/fixtures?from=2026-11-20&amp;to=2026-12-20&amp;status=Approved&amp;site=IE"</code></pre>
+  "https://gaa-fixtures-proxy-v2.teamsheets.workers.dev/api/v1/fixtures?from=2026-11-20&amp;to=2026-12-20&amp;status=Approved&amp;site=IE"</code></pre>
 <p>Send the name of the person using Clubber with every change, as <code>"user": "Aoife"</code> in the body or an <code>X-User-Name</code> header. The dashboard's history then shows <b>Aoife (Clubber)</b>. Without a name it shows <b>Clubber</b>.</p>
 
 <h3>Dates and times</h3>
